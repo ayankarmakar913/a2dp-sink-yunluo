@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A2DP Switcher (yunluo · HyperOS 4)</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --card: #181c24;
+    --border: #2a3140;
+    --text: #eef1f7;
+    --muted: #9aa4b5;
+    --accent: #3b82f6;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px;
+    background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, sans-serif;
+    line-height: 1.45;
+  }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 14px; padding: 14px 16px; margin-bottom: 12px;
+  }
+  h1 { margin: 0 0 4px; font-size: 18px; }
+  .sub { color: var(--muted); font-size: 12px; margin: 0 0 12px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .stat {
+    background: #12151c; border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px 10px;
+  }
+  .stat.wide { grid-column: 1 / -1; }
+  .stat .k { color: var(--muted); font-size: 11px; display: block; }
+  .stat .v { font-weight: 600; font-size: 13px; word-break: break-word; }
+  .v.sink, .v.ok { color: var(--ok); }
+  .v.source { color: var(--accent); }
+  .v.concurrent, .v.warn { color: var(--warn); }
+  .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+  button {
+    flex: 1 1 46%; padding: 11px 12px; border: 1px solid var(--border);
+    border-radius: 10px; background: #202633; color: var(--text);
+    font-size: 14px; font-weight: 600; cursor: pointer;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: 0.55; cursor: default; }
+  pre {
+    margin: 0; padding: 10px; background: #0b0d11; border: 1px solid var(--border);
+    border-radius: 10px; font-size: 12px; white-space: pre-wrap; word-break: break-word;
+    max-height: 300px; overflow: auto;
+  }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>A2DP Sink / Source Switcher</h1>
+    <p class="sub">Redmi Pad (yunluo) · HyperOS 4 (Android 17)</p>
+    <div class="grid">
+      <div class="stat"><span class="k">Current Mode</span><span id="m" class="v">Loading...</span></div>
+      <div class="stat"><span class="k">Audio Focus Overlay</span><span id="ov" class="v">-</span></div>
+      <div class="stat"><span class="k">BT Props (Src / Sink)</span><span id="pr" class="v">-</span></div>
+      <div class="stat"><span class="k">Native Sink Patch</span><span id="np" class="v">-</span></div>
+      <div class="stat wide"><span class="k">Sink Active Peer</span><span id="peer" class="v">-</span></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="btns">
+      <button id="toggleBtn" class="primary" onclick="runCmd('toggle')">Toggle Mode</button>
+      <button onclick="runCmd('restart')">Restart Bluetooth</button>
+      <button onclick="runCmd('concurrent')">Concurrent (Exp)</button>
+      <button onclick="runCmd('status')">Refresh Status</button>
+      <button onclick="runCmd('diag')">Diagnostics</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <pre id="out">Checking status...</pre>
+  </div>
+
+<script>
+const WRAPPER = '/data/adb/a2dp-sink-yunluo';
+const FALLBACK = '/data/adb/modules/a2dp_sink_yunluo/action.sh';
+let busy = false;
+
+function runShell(cmd) {
+  return new Promise((resolve) => {
+    const bridge = (typeof ksu !== 'undefined' && ksu.exec) ? ksu
+                 : (typeof apatch !== 'undefined' && apatch.exec) ? apatch
+                 : (typeof kernelsu !== 'undefined' && kernelsu.exec) ? kernelsu
+                 : null;
+    if (!bridge) {
+      resolve({ code: -1, stdout: '', stderr: 'No KernelSU/APatch WebUI exec bridge available.' });
+      return;
+    }
+    const cb = 'cb_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
+    window[cb] = (code, stdout, stderr) => {
+      try { delete window[cb]; } catch (_) {}
+      resolve({ code, stdout: stdout || '', stderr: stderr || '' });
+    };
+    try {
+      bridge.exec(cmd, '{}', cb);
+    } catch (e) {
+      try { delete window[cb]; } catch (_) {}
+      resolve({ code: -1, stdout: '', stderr: String(e) });
+    }
+  });
+}
+
+function setButtons(disabled) {
+  busy = disabled;
+  for (const b of document.querySelectorAll('button')) b.disabled = disabled;
+}
+
+function parseStatus(txt) {
+  const getVal = (re) => {
+    const m = txt.match(re);
+    return m ? m[1].trim() : '-';
+  };
+  const modeLine = getVal(/^mode:\s*(.+)$/m);
+  const srcProp = getVal(/^source property:\s*(.+)$/m);
+  const sinkProp = getVal(/^sink property:\s*(.+)$/m);
+  const ov = getVal(/^audio focus overlay:\s*(.+)$/m);
+  const np = getVal(/^native sink patch:\s*(.+)$/m);
+  const peer = getVal(/^sink active peer:\s*(.+)$/m);
+
+  const mEl = document.getElementById('m');
+  const toggleBtn = document.getElementById('toggleBtn');
+  mEl.className = 'v';
+  if (/^SINK\b/i.test(modeLine)) {
+    mEl.textContent = 'SINK (Speaker)';
+    mEl.classList.add('sink');
+    toggleBtn.textContent = 'Switch to Source';
+  } else if (/^CONCURRENT\b/i.test(modeLine)) {
+    mEl.textContent = 'CONCURRENT';
+    mEl.classList.add('concurrent');
+    toggleBtn.textContent = 'Switch to Source';
+  } else if (/^SOURCE\b/i.test(modeLine)) {
+    mEl.textContent = 'SOURCE (Normal)';
+    mEl.classList.add('source');
+    toggleBtn.textContent = 'Switch to Sink';
+  } else if (modeLine !== '-') {
+    mEl.textContent = modeLine;
+  }
+
+  if (srcProp !== '-' || sinkProp !== '-') {
+    document.getElementById('pr').textContent = `${srcProp} / ${sinkProp}`;
+  }
+  if (ov !== '-') {
+    const ovEl = document.getElementById('ov');
+    ovEl.textContent = ov;
+    ovEl.className = 'v ' + (ov === 'true' ? 'ok' : '');
+  }
+  if (np !== '-') {
+    const npEl = document.getElementById('np');
+    npEl.textContent = np;
+    npEl.className = 'v ' + (/^(active|not needed)/i.test(np) ? 'ok' : /mounted/i.test(np) ? 'warn' : '');
+  }
+  if (peer !== '-') document.getElementById('peer').textContent = peer;
+}
+
+async function runCmd(arg) {
+  if (busy) return;
+  setButtons(true);
+  const out = document.getElementById('out');
+  out.textContent = `Running: ${arg}...`;
+  const cmd = `[ -x "${WRAPPER}" ] && /system/bin/sh "${WRAPPER}" ${arg} || /system/bin/sh "${FALLBACK}" ${arg}`;
+  const res = await runShell(cmd);
+  const combined = [res.stdout, res.stderr].filter(Boolean).join('\n').trim();
+  out.textContent = combined || `Command exited (${res.code})`;
+  parseStatus(combined);
+  setButtons(false);
+}
+
+runCmd('status');
+</script>
+</body>
+</html>
