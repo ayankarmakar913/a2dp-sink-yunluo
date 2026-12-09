@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.0.3
+- Enable two-way **AVRCP Absolute Volume sync** in SINK/CONCURRENT mode (`bluetooth.profile.avrcp.controller.enabled=true`, `avrcp.target.enabled=false`, plus `persist.bluetooth.avrcp.*`), while keeping `avrcp.target.enabled=true` in SOURCE mode.
+- Allows mobile and tablet volume sliders to stay synchronized (with Control Center / volume bar updates and full-scale A2DP audio) when the source device negotiates Absolute Volume.
+- Display AVRCP role properties and volume handler strategy in `status` output.
+
 ## v1.0.2
 - Add in-module update support (`updateJson`) for root managers.
 - No functional changes to audio switching behavior.

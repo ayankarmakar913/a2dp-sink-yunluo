@@ -332,9 +332,14 @@ bt_uses_patched_jni() {
 
 # --- Role properties & BT service control ---
 
-_apply_common_avrcp() {
-    set_prop bluetooth.profile.avrcp.target.enabled true
-    set_prop bluetooth.profile.avrcp.controller.enabled false
+_apply_avrcp() {
+    # Set BOTH runtime and persist AVRCP properties explicitly per role:
+    # - SINK/CONCURRENT (target=false, controller=true): enables AvrcpControllerService (two-way Absolute Volume sync + metadata)
+    # - SOURCE (target=true, controller=false): restores normal tablet-to-headphone AVRCP Target behavior
+    set_prop bluetooth.profile.avrcp.target.enabled "$1"
+    set_prop bluetooth.profile.avrcp.controller.enabled "$2"
+    set_prop persist.bluetooth.avrcp.target.enabled "$1"
+    set_prop persist.bluetooth.avrcp.controller.enabled "$2"
 }
 
 set_sink_props() {
@@ -344,9 +349,9 @@ set_sink_props() {
     set_prop bluetooth.profile.a2dp.sink.enabled true
     set_prop persist.bluetooth.a2dp.source.enabled false
     set_prop persist.bluetooth.a2dp.sink.enabled true
-    _apply_common_avrcp
+    _apply_avrcp false true
     [ "${1:-}" = "no_overlay" ] || ensure_audio_focus_overlay || true
-    log "mode=sink src=$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled) sink=$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled) psrc=$($ANDROID_GETPROP persist.bluetooth.a2dp.source.enabled) psink=$($ANDROID_GETPROP persist.bluetooth.a2dp.sink.enabled)"
+    log "mode=sink src=$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled) sink=$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled) avrcpc=$($ANDROID_GETPROP bluetooth.profile.avrcp.controller.enabled) avrcpt=$($ANDROID_GETPROP bluetooth.profile.avrcp.target.enabled)"
     [ "$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled)" = "true" ] && [ "$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled)" = "false" ]
 }
 
@@ -356,9 +361,9 @@ set_source_props() {
     set_prop bluetooth.profile.a2dp.sink.enabled false
     set_prop persist.bluetooth.a2dp.source.enabled true
     set_prop persist.bluetooth.a2dp.sink.enabled false
-    _apply_common_avrcp
+    _apply_avrcp true false
     [ "${1:-}" = "no_overlay" ] || disable_audio_focus_overlay || true
-    log "mode=source src=$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled) sink=$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled) psrc=$($ANDROID_GETPROP persist.bluetooth.a2dp.source.enabled) psink=$($ANDROID_GETPROP persist.bluetooth.a2dp.sink.enabled)"
+    log "mode=source src=$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled) sink=$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled) avrcpc=$($ANDROID_GETPROP bluetooth.profile.avrcp.controller.enabled) avrcpt=$($ANDROID_GETPROP bluetooth.profile.avrcp.target.enabled)"
     [ "$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled)" = "true" ] && [ "$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled)" = "false" ]
 }
 
@@ -368,9 +373,9 @@ set_concurrent_props() {
     set_prop bluetooth.profile.a2dp.sink.enabled true
     set_prop persist.bluetooth.a2dp.source.enabled true
     set_prop persist.bluetooth.a2dp.sink.enabled true
-    _apply_common_avrcp
+    _apply_avrcp false true
     [ "${1:-}" = "no_overlay" ] || ensure_audio_focus_overlay || true
-    log "mode=concurrent src=$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled) sink=$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled)"
+    log "mode=concurrent src=$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled) sink=$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled) avrcpc=$($ANDROID_GETPROP bluetooth.profile.avrcp.controller.enabled)"
     [ "$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled)" = "true" ] && [ "$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled)" = "true" ]
 }
 
@@ -524,6 +529,7 @@ show_status() {
     esac
     echo "source property:           $($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled)"
     echo "sink property:             $($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled)"
+    echo "avrcp tgt / ctrl:          $($ANDROID_GETPROP bluetooth.profile.avrcp.target.enabled) / $($ANDROID_GETPROP bluetooth.profile.avrcp.controller.enabled)"
     echo "audio focus overlay:       $(overlay_lookup)"
 
     if _native_needs_patch; then
@@ -544,5 +550,5 @@ show_status() {
     case "$_peer" in ""|null|00:00:00:00:00:00) _peer=none ;; esac
     echo "sink active peer:          $_peer"
     echo
-    printf '%s\n' "$_dump" | grep -E 'A2DP Source State|A2DP Sink State|SDP A2DP|A2dpSinkService|Active Device =' | head -n 12
+    printf '%s\n' "$_dump" | grep -E 'A2DP Source State|A2DP Sink State|SDP A2DP|A2dpSinkService|Active Device =|Desired Volume Strategy|mVolumeHandler' | head -n 14
 }

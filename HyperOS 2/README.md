@@ -37,12 +37,12 @@ You are choosing to flash root-level code from the internet onto your device.
    su -c /data/adb/a2dp-sink-yunluo diag [60]  # capture logs/state
    ```
 
-**SINK mode:** connect a phone/PC/TV to the tablet and play audio — it works like a normal Bluetooth speaker. To switch to a different source device, disconnect the current device and connect the other one.
+**SINK mode:** connect a phone/PC/TV to the tablet and play audio — it works like a normal Bluetooth speaker (with two-way AVRCP Absolute Volume sync when supported by the source device). To switch to a different source device, disconnect the current device and connect the other one.
 
 ## No sound / troubleshooting
 - **Quick fix:** toggle **Bluetooth OFF and ON on both the source device and the tablet**, then reconnect and play.
 - **SINK mode (if a connection gets stuck):** open **WebUI** and tap **Restart A2DP Sink** (SINK mode), then reconnect. Fallback: `su -c /data/adb/a2dp-sink-yunluo restart`.
-- **Source-side codec/capability issue:** **Forget & re-pair** the tablet on the source device, reconnect for media audio, and check the source’s audio/codec settings while connected.
+- **Source-side codec/capability or volume-sync issue:** **Forget & re-pair** the tablet on the source device, reconnect for media audio, check that **Disable absolute volume** is off on the phone, and check the source’s audio/codec settings while connected.
 - **Check state/codec (while playing):**
   ```sh
   su -c '/data/adb/a2dp-sink-yunluo status'

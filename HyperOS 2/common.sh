@@ -30,7 +30,12 @@ ensure_audio_focus_overlay() {
 }
 disable_audio_focus_overlay() { [ -x "$ANDROID_CMD" ] || return 1; overlay_list | grep -q 'A2dpSinkFocus' || return 0; "$ANDROID_CMD" overlay disable --user 0 com.android.shell:A2dpSinkFocus >> "$LOG_FILE" 2>&1 || true; }
 
-_apply_common_avrcp() { set_prop bluetooth.profile.avrcp.target.enabled true; set_prop bluetooth.profile.avrcp.controller.enabled false; }
+_apply_avrcp() {
+    set_prop bluetooth.profile.avrcp.target.enabled "$1"
+    set_prop bluetooth.profile.avrcp.controller.enabled "$2"
+    set_prop persist.bluetooth.avrcp.target.enabled "$1"
+    set_prop persist.bluetooth.avrcp.controller.enabled "$2"
+}
 set_sink_props() {
     _rp=$(resetprop_bin) || { log "ERROR: resetprop not found"; return 1; }
     # MTK/HyperOS: set BOTH runtime and persist for BOTH roles explicitly (deleting persist caused wrong role on this ROM)
@@ -38,8 +43,8 @@ set_sink_props() {
     set_prop bluetooth.profile.a2dp.sink.enabled true
     set_prop persist.bluetooth.a2dp.source.enabled false
     set_prop persist.bluetooth.a2dp.sink.enabled true
-    _apply_common_avrcp; ensure_audio_focus_overlay || true
-    log "mode=sink src=$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled) sink=$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled) psrc=$($ANDROID_GETPROP persist.bluetooth.a2dp.source.enabled) psink=$($ANDROID_GETPROP persist.bluetooth.a2dp.sink.enabled)"
+    _apply_avrcp false true; ensure_audio_focus_overlay || true
+    log "mode=sink src=$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled) sink=$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled) avrcpc=$($ANDROID_GETPROP bluetooth.profile.avrcp.controller.enabled) avrcpt=$($ANDROID_GETPROP bluetooth.profile.avrcp.target.enabled)"
     [ "$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled)" = "true" ] && [ "$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled)" = "false" ]
 }
 set_source_props() {
@@ -48,8 +53,8 @@ set_source_props() {
     set_prop bluetooth.profile.a2dp.sink.enabled false
     set_prop persist.bluetooth.a2dp.source.enabled true
     set_prop persist.bluetooth.a2dp.sink.enabled false
-    _apply_common_avrcp
-    log "mode=source src=$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled) sink=$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled) psrc=$($ANDROID_GETPROP persist.bluetooth.a2dp.source.enabled) psink=$($ANDROID_GETPROP persist.bluetooth.a2dp.sink.enabled)"
+    _apply_avrcp true false
+    log "mode=source src=$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled) sink=$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled) avrcpc=$($ANDROID_GETPROP bluetooth.profile.avrcp.controller.enabled) avrcpt=$($ANDROID_GETPROP bluetooth.profile.avrcp.target.enabled)"
     [ "$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled)" = "true" ] && [ "$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled)" = "false" ]
 }
 set_concurrent_props() {
@@ -58,8 +63,8 @@ set_concurrent_props() {
     set_prop bluetooth.profile.a2dp.sink.enabled true
     set_prop persist.bluetooth.a2dp.source.enabled true
     set_prop persist.bluetooth.a2dp.sink.enabled true
-    _apply_common_avrcp; ensure_audio_focus_overlay || true
-    log "mode=concurrent(experimental) src=$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled) sink=$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled)"
+    _apply_avrcp false true; ensure_audio_focus_overlay || true
+    log "mode=concurrent(experimental) src=$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled) sink=$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled) avrcpc=$($ANDROID_GETPROP bluetooth.profile.avrcp.controller.enabled)"
     [ "$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled)" = "true" ] && [ "$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled)" = "true" ]
 }
 
@@ -125,8 +130,9 @@ show_status() {
     case "$_mode" in sink) echo "mode:                      SINK (tablet receives audio)" ;; source) echo "mode:                      SOURCE (normal Bluetooth output)" ;; concurrent) echo "mode:                      CONCURRENT (source+sink, EXPERIMENTAL)" ;; esac
     echo "source property:           $($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled)"
     echo "sink property:             $($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled)"
+    echo "avrcp tgt / ctrl:          $($ANDROID_GETPROP bluetooth.profile.avrcp.target.enabled) / $($ANDROID_GETPROP bluetooth.profile.avrcp.controller.enabled)"
     _peer=$("$ANDROID_DUMPSYS" bluetooth_manager 2>/dev/null | awk '/A2DP Sink State/{f=1} f&&/Active peer:/{print $3; exit}')
     case "$_peer" in ""|null|00:00:00:00:00:00) _peer=none ;; esac
     echo "sink active peer:          $_peer"
-    echo; "$ANDROID_DUMPSYS" bluetooth_manager 2>/dev/null | grep -E 'A2DP Source State|A2DP Sink State|SDP A2DP'
+    echo; "$ANDROID_DUMPSYS" bluetooth_manager 2>/dev/null | grep -E 'A2DP Source State|A2DP Sink State|SDP A2DP|Desired Volume Strategy|mVolumeHandler'
 }

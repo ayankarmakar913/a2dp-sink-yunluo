@@ -9,8 +9,8 @@ A Magisk / KernelSU / SukiSU / APatch module for **Redmi Pad (`yunluo`)** that s
 
 | Folder | Target ROM / Android | Current Release | Flashable Zip |
 | --- | --- | --- | --- |
-| [`HyperOS 4/`](./HyperOS%204) | **HyperOS 4** (`OS4.0.0.x`, **Android 17 / SDK 37**) | `v2.0.0` | `A2DP-Sink-RedmiPad-yunluo-HyperOS4-v2.0.0.zip` |
-| [`HyperOS 2/`](./HyperOS%202) | **HyperOS 2** (port, **Android 15 / SDK 35**) | `v1.0.2` | `A2DP-Sink-RedmiPad-yunluo-HyperOS2-v1.0.2.zip` |
+| [`HyperOS 4/`](./HyperOS%204) | **HyperOS 4** (`OS4.0.0.x`, **Android 17 / SDK 37**) | `v2.0.1` | `A2DP-Sink-RedmiPad-yunluo-HyperOS4-v2.0.1.zip` |
+| [`HyperOS 2/`](./HyperOS%202) | **HyperOS 2** (port, **Android 15 / SDK 35**) | `v1.0.3` | `A2DP-Sink-RedmiPad-yunluo-HyperOS2-v1.0.3.zip` |
 
 Download the zip matching your ROM from [**Releases**](https://github.com/ayankarmakar913/a2dp-sink-yunluo/releases/latest). Both flashable zips and both changelogs are included on every release page.
 
@@ -18,10 +18,10 @@ Download the zip matching your ROM from [**Releases**](https://github.com/ayanka
 
 - **TARGETED FOR: Redmi Pad (`yunluo`, `22081283G`, MTK)** running either **HyperOS 2 (Android 15)** or **HyperOS 4 (Android 17)**. Flash the zip built for your ROM version, and do **NOT** flash this blindly on unrelated devices or random ROMs unless you accept the consequences.
 - **Tested on:**
-  - **HyperOS 4 (`v2.0.0`):** Redmi Pad (`yunluo`), **`OS4.0.0.6.XAKCNXM`** (**Android 17 / SDK 37**), rooted with **KernelSU `3.0.0`** (AAC audio tested from OnePlus 9RT 5G).
-  - **HyperOS 2 (`v1.0.2`):** Redmi Pad (`yunluo`, `22081283G`), **`AP3A.240905.015.A2`** (HyperOS 2 port, **Android 15 / SDK 35**), rooted with **SukiSU**.
+  - **HyperOS 4 (`v2.0.1`):** Redmi Pad (`yunluo`), **`OS4.0.0.6.XAKCNXM`** (**Android 17 / SDK 37**), rooted with **KernelSU `3.0.0`** (AAC playback and two-way AVRCP Absolute Volume sync tested from OnePlus 9RT 5G).
+  - **HyperOS 2 (`v1.0.3`):** Redmi Pad (`yunluo`, `22081283G`), **`AP3A.240905.015.A2`** (HyperOS 2 port, **Android 15 / SDK 35**), rooted with **SukiSU**.
   - Magisk, KernelSU, SukiSU, and APatch layouts are supported.
-- **ROM & BT stack specific:** Relies on MediaTek/Xiaomi A2DP property handling and focus overlays. On **HyperOS 4**, it also bypasses Xiaomi/MTK's `bta_av_ssm.cc:514` (`codec_config == null`) Sink abort check inside `/apex/com.android.bt/lib64/libbluetooth_jni.so` via an automatic on-device 4-byte branch patch cached at `/data/adb/a2dp_sink_libbluetooth_jni.so` (SHA-256 verified against the APEX binary) and bind-mounted only when SINK/CONCURRENT mode is active.
+- **ROM & BT stack specific:** Relies on MediaTek/Xiaomi A2DP and AVRCP property handling (`avrcp.controller` in Sink mode for two-way volume sync, `avrcp.target` in Source mode) and focus overlays. On **HyperOS 4**, it also bypasses Xiaomi/MTK's `bta_av_ssm.cc:514` (`codec_config == null`) Sink abort check inside `/apex/com.android.bt/lib64/libbluetooth_jni.so` via an automatic on-device 4-byte branch patch cached at `/data/adb/a2dp_sink_libbluetooth_jni.so` (SHA-256 verified against the APEX binary) and bind-mounted only when SINK/CONCURRENT mode is active.
 - **Root & runtime modifications:** Changes Bluetooth profile/persist properties, fabricates/enables the `com.android.shell:A2dpSinkFocus` audio-focus overlay, restarts `com.android.bluetooth`, and manages namespace mounts on HyperOS 4.
 - **Keep recovery handy:** Make sure you know how to disable or remove root modules in recovery / safe mode if Bluetooth misbehaves. Back up important data first.
 
@@ -35,7 +35,7 @@ You are flashing root-level Bluetooth modifications downloaded from GitHub onto 
 
 ## Install & control
 
-1. Download the zip matching your ROM from [**Releases**](https://github.com/ayankarmakar913/a2dp-sink-yunluo/releases/latest) (`A2DP-Sink-RedmiPad-yunluo-HyperOS4-v2.0.0.zip` or `A2DP-Sink-RedmiPad-yunluo-HyperOS2-v1.0.2.zip`) and flash it in **KernelSU / SukiSU / Magisk / APatch**, then **reboot**.
+1. Download the zip matching your ROM from [**Releases**](https://github.com/ayankarmakar913/a2dp-sink-yunluo/releases/latest) (`A2DP-Sink-RedmiPad-yunluo-HyperOS4-v2.0.1.zip` or `A2DP-Sink-RedmiPad-yunluo-HyperOS2-v1.0.3.zip`) and flash it in **KernelSU / SukiSU / Magisk / APatch**, then **reboot**.
    - Fresh installs on HyperOS 4 default safely to **SOURCE** mode until you switch to **SINK**.
    - Both ROM variants include `updateJson` auto-update support inside their `module.prop`, so updates for your installed ROM variant appear directly inside compatible root managers.
 2. **WebUI** (if supported by your root manager): module → **WebUI**.
@@ -56,14 +56,14 @@ You are flashing root-level Bluetooth modifications downloaded from GitHub onto 
    su -c /data/adb/a2dp-sink-yunluo diag [120]  # Capture diagnostics and BT/Audio logs
    ```
 
-**SINK mode:** Pair and connect a source device (phone/PC/TV) to the tablet and start media playback. To play from a different source device, disconnect the active source first and connect the new one.
+**SINK mode:** Pair and connect a source device (phone/PC/TV) to the tablet and start media playback. When the source negotiates **AVRCP Absolute Volume**, volume keys on either device sync both sliders two-way (moving the tablet's Control Center volume bar) and stream full-level audio. To play from a different source device, disconnect the active source first and connect the new one.
 
 ## No sound / troubleshooting
 
 - **Quick reset:** Toggle **Bluetooth OFF and ON on both the source device and the tablet**, then reconnect and play audio.
 - **Stuck / half-connected SINK:** Open **WebUI** and tap **Restart Bluetooth**, then reconnect. CLI fallback: `su -c /data/adb/a2dp-sink-yunluo restart`.
 - **Just updated the module:** Reboot so `modules_update` promotes into `modules` cleanly (`service.sh`, WebUI, and scripts stay in sync).
-- **Source cached old capabilities:** **Forget & re-pair** the tablet on your source device, confirm Media audio is enabled, and check codec selection while connected.
+- **Source cached old capabilities / volume doesn't sync or sounds quiet:** **Forget & re-pair** the tablet on your source device, confirm Media audio is enabled, ensure **Disable absolute volume** is OFF in the phone's Developer Options, and reconnect (if a source device doesn't negotiate Absolute Volume, keep its Bluetooth volume at **100%**).
 - **Check live state / codec (while connected or playing):**
   ```sh
   su -c '/data/adb/a2dp-sink-yunluo status'
@@ -74,7 +74,7 @@ You are flashing root-level Bluetooth modifications downloaded from GitHub onto 
 ## Known limitations
 
 - **Exclusive roles:** Normal operation switches between SOURCE and SINK (`concurrent` on HyperOS 4 is experimental and depends on stack SDP/routing). Media audio only (A2DP), not HFP calls.
-- **Volume sync:** Current releases disable `avrcp.controller.enabled` in Sink props, so mobile and tablet volume sliders operate independently.
+- **Volume sync dependency:** Two-way volume sync (AVRCP Absolute Volume) depends on the connected source device also enabling Absolute Volume with the tablet; otherwise mobile and tablet volumes stay separate.
 - **ROM / APEX updates:** If an OTA updates `/apex/com.android.bt`, `common.sh` checks SHA-256 and the exact branch signature before patching; if the binary differs unexpectedly, it skips patching rather than corrupting Bluetooth.
 
 ## Uninstall / recovery
@@ -84,8 +84,8 @@ Uninstalling runs `uninstall.sh` to restore stock properties, disable `A2dpSinkF
 
 ## Repo contents
 
-- [`HyperOS 2/`](./HyperOS%202) — Module source for HyperOS 2 (Android 15, `v1.0.2`)
-- [`HyperOS 4/`](./HyperOS%204) — Module source for HyperOS 4 (Android 17, `v2.0.0`)
+- [`HyperOS 2/`](./HyperOS%202) — Module source for HyperOS 2 (Android 15, `v1.0.3`)
+- [`HyperOS 4/`](./HyperOS%204) — Module source for HyperOS 4 (Android 17, `v2.0.1`)
 - [`LICENSE`](./LICENSE) — MIT
 
 ## Disclaimer
