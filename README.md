@@ -10,7 +10,7 @@ A Magisk / KernelSU / SukiSU / APatch module for **Redmi Pad (`yunluo`)** that s
 | Folder | Target ROM / Android | Current Release | Flashable Zip |
 | --- | --- | --- | --- |
 | [`HyperOS 4/`](./HyperOS%204) | **HyperOS 4** (`OS4.0.0.x`, **Android 17 / SDK 37**) | `v2.0.0` | `A2DP-Sink-RedmiPad-yunluo-HyperOS4-v2.0.0.zip` |
-| [`HyperOS 2/`](./HyperOS%202) | **HyperOS 2** (port, **Android 15 / SDK 35**) | `v1.0.2` | `A2DP-Sink-RedmiPad-yunluo-v1.0.2.zip` |
+| [`HyperOS 2/`](./HyperOS%202) | **HyperOS 2** (port, **Android 15 / SDK 35**) | `v1.0.2` | `A2DP-Sink-RedmiPad-yunluo-HyperOS2-v1.0.2.zip` |
 
 Download the zip matching your ROM from [**Releases**](https://github.com/ayankarmakar913/a2dp-sink-yunluo/releases/latest). Both flashable zips and both changelogs are included on every release page.
 
@@ -35,8 +35,9 @@ You are flashing root-level Bluetooth modifications downloaded from GitHub onto 
 
 ## Install & control
 
-1. Download the zip matching your ROM from [**Releases**](https://github.com/ayankarmakar913/a2dp-sink-yunluo/releases/latest) and flash it in **KernelSU / SukiSU / Magisk / APatch**, then **reboot**.
+1. Download the zip matching your ROM from [**Releases**](https://github.com/ayankarmakar913/a2dp-sink-yunluo/releases/latest) (`A2DP-Sink-RedmiPad-yunluo-HyperOS4-v2.0.0.zip` or `A2DP-Sink-RedmiPad-yunluo-HyperOS2-v1.0.2.zip`) and flash it in **KernelSU / SukiSU / Magisk / APatch**, then **reboot**.
    - Fresh installs on HyperOS 4 default safely to **SOURCE** mode until you switch to **SINK**.
+   - Both ROM variants include `updateJson` auto-update support inside their `module.prop`, so updates for your installed ROM variant appear directly inside compatible root managers.
 2. **WebUI** (if supported by your root manager): module → **WebUI**.
    - Live status grid (**Current Mode**, **Audio Focus Overlay**, **BT Props**, **Native Sink Patch**, **Sink Active Peer**)
    - **Toggle Mode** (dynamic switch between Source and Sink)

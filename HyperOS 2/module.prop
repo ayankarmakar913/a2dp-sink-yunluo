@@ -4,4 +4,4 @@ version=v1.0.2
 versionCode=12
 author=ayankarmakar913
 description=Toggle A2DP SINK (receive audio) / SOURCE (normal Bluetooth output) on Redmi Pad (yunluo). SukiSU/KernelSU/Magisk/APatch. Use at your own risk.
-updateJson=https://raw.githubusercontent.com/ayankarmakar913/a2dp-sink-yunluo/main/update.json
+updateJson=https://raw.githubusercontent.com/ayankarmakar913/a2dp-sink-yunluo/main/HyperOS%202/update.json

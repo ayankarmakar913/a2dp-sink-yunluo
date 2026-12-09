@@ -21,7 +21,7 @@ You are choosing to flash root-level code from the internet onto your device.
 - You are the captain now. Only proceed if you understand what you’re doing.
 
 ## Install & control
-1. Download the zip from [**Releases**](../../releases/latest) and install in **SukiSU/KernelSU/Magisk/APatch**. Reboot if needed.
+1. Download the zip from [**Releases**](https://github.com/ayankarmakar913/a2dp-sink-yunluo/releases/latest) and install in **SukiSU/KernelSU/Magisk/APatch**. Reboot if needed.
 2. **WebUI** (if supported): module → **WebUI**.
    - **Toggle Source / Sink**
    - **Restart A2DP Sink** appears **only in SINK mode** (useful if reconnecting gets stuck)
