@@ -8,6 +8,8 @@ LATESTARTSERVICE=1
 
 MODE_MARKER=/data/adb/a2dp_sink_yunluo.disabled
 CONCURRENT_MARKER=/data/adb/a2dp_sink_yunluo.concurrent
+PREV_MODE_MARKER=/data/adb/a2dp_sink_yunluo.prev_mode
+AUTOPAIR_MARKER=/data/adb/a2dp_sink_yunluo.autopair
 LIVE_MOD=/data/adb/modules/a2dp_sink_yunluo
 
 DEV=$(getprop ro.product.vendor.device 2>/dev/null)
@@ -42,10 +44,13 @@ fi
 
 if [ ! -f "$MODE_MARKER" ] && [ ! -f "$CONCURRENT_MARKER" ] && [ ! -d "$LIVE_MOD" ]; then
     mkdir -p /data/adb 2>/dev/null || true
-    : > "$MODE_MARKER"
-    ui_print "- Fresh install: initial mode set to SOURCE (normal BT)."
-    ui_print "- Reboot, then toggle SINK via WebUI, Action button, or CLI:"
-    ui_print "  su -c '/data/adb/a2dp-sink-yunluo on'"
+    rm -f "$MODE_MARKER" "$CONCURRENT_MARKER" "$PREV_MODE_MARKER" "$AUTOPAIR_MARKER" 2>/dev/null || true
+    ui_print "- Fresh install: initial mode set to SINK (tablet as BT speaker)."
+    ui_print "- Reboot to activate SINK mode (single-source policy + chimes enabled)."
+    rm -f "$AUTOPAIR_MARKER" 2>/dev/null || true
+    ui_print "- Default mode: SINK, Always Searchable: OFF"
+    ui_print "- Toggle SOURCE/SINK/Always Searchable via WebUI, Action button, or CLI:"
+    ui_print "  su -c '/data/adb/a2dp-sink-yunluo off|on|searchable'"
 else
     ui_print "- Upgrade detected: keeping your existing mode configuration."
 fi

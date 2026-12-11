@@ -9,9 +9,9 @@ rm -f "$OUT"
 cd "$DIR"
 
 chmod 0755 action.sh common.sh post-fs-data.sh service.sh uninstall.sh build.sh
-chmod 0644 module.prop customize.sh webroot/index.html
+chmod 0644 module.prop customize.sh A2dpSinkHelper.dex webroot/index.html
 
-FILES="module.prop customize.sh common.sh post-fs-data.sh service.sh action.sh uninstall.sh webroot"
+FILES="module.prop customize.sh common.sh post-fs-data.sh service.sh action.sh uninstall.sh A2dpSinkHelper.dex webroot"
 [ -f README.md ] && FILES="$FILES README.md"
 [ -f LICENSE ] && FILES="$FILES LICENSE"
 

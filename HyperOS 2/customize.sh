@@ -1,12 +1,60 @@
 #!/system/bin/sh
-ui_print "- A2DP Sink/Source Switcher (Redmi Pad yunluo)"
-ui_print "- Target: Redmi Pad (yunluo, 22081283G), HyperOS 2 port, MTK, Android 15"
-ui_print "- For Magisk / KernelSU / SukiSU / APatch. Use at your own risk."
-ui_print "- Modes: SOURCE=normal BT output, SINK=receive audio."
-if [ -d /data/adb/modules_update/a2dp_sink_yunluo ]; then
-  ui_print "- Existing config preserved where possible."
+# Installer script for Magisk / KernelSU / SukiSU / APatch.
+
+SKIPMOUNT=0
+PROPFILE=0
+POSTFSDATA=1
+LATESTARTSERVICE=1
+
+MODE_MARKER=/data/adb/a2dp_sink_yunluo.disabled
+CONCURRENT_MARKER=/data/adb/a2dp_sink_yunluo.concurrent
+PREV_MODE_MARKER=/data/adb/a2dp_sink_yunluo.prev_mode
+AUTOPAIR_MARKER=/data/adb/a2dp_sink_yunluo.autopair
+LIVE_MOD=/data/adb/modules/a2dp_sink_yunluo
+
+DEV=$(getprop ro.product.vendor.device 2>/dev/null)
+[ -z "$DEV" ] && DEV=$(getprop ro.product.device 2>/dev/null)
+SDK=$(getprop ro.build.version.sdk 2>/dev/null)
+MIOS=$(getprop ro.mi.os.version.name 2>/dev/null)
+
+ui_print "********************************************************"
+ui_print "  A2DP Sink/Source Switcher (Redmi Pad yunluo)"
+ui_print "  HyperOS 2 / Android 15 Edition"
+ui_print "********************************************************"
+ui_print "- Device: ${DEV:-unknown} | SDK: ${SDK:-unknown} | OS: ${MIOS:-unknown}"
+
+case "$DEV" in
+    yunluo) ;;
+    *) ui_print "! Warning: built for Redmi Pad (yunluo), found '${DEV:-unknown}'." ;;
+esac
+
+if [ ! -f "$MODE_MARKER" ] && [ ! -f "$CONCURRENT_MARKER" ] && [ ! -d "$LIVE_MOD" ]; then
+    mkdir -p /data/adb 2>/dev/null || true
+    rm -f "$MODE_MARKER" "$CONCURRENT_MARKER" "$PREV_MODE_MARKER" "$AUTOPAIR_MARKER" 2>/dev/null || true
+    ui_print "- Fresh install: initial mode set to SINK (tablet as BT speaker)."
+    ui_print "- Reboot to activate SINK mode (single-source policy + chimes enabled)."
+    ui_print "- Default mode: SINK, Always Searchable: OFF"
+    ui_print "- Toggle SOURCE/SINK/Always Searchable via WebUI, Action button, or CLI:"
+    ui_print "  su -c '/data/adb/a2dp-sink-yunluo off|on|searchable'"
 else
-  touch /data/adb/a2dp_sink_yunluo.disabled 2>/dev/null || true
+    ui_print "- Upgrade detected: keeping your existing mode configuration."
 fi
-ui_print "- WebUI/Action available if your manager supports it."
-ui_print "- Commands: su -c /data/adb/a2dp-sink-yunluo [toggle|on|off|status|restart|diag]"
+
+cat <<'EOF' > /data/adb/a2dp-sink-yunluo
+#!/system/bin/sh
+if [ -f /data/adb/modules/a2dp_sink_yunluo/update ] && [ -f /data/adb/modules_update/a2dp_sink_yunluo/action.sh ]; then
+    exec /system/bin/sh /data/adb/modules_update/a2dp_sink_yunluo/action.sh "$@"
+elif [ -f /data/adb/modules/a2dp_sink_yunluo/action.sh ]; then
+    exec /system/bin/sh /data/adb/modules/a2dp_sink_yunluo/action.sh "$@"
+elif [ -f /data/adb/modules_update/a2dp_sink_yunluo/action.sh ]; then
+    exec /system/bin/sh /data/adb/modules_update/a2dp_sink_yunluo/action.sh "$@"
+fi
+echo "a2dp_sink_yunluo module not found." >&2
+exit 1
+EOF
+chmod 0755 /data/adb/a2dp-sink-yunluo 2>/dev/null || true
+
+set_perm_recursive "$MODPATH" 0 0 0755 0644
+for _f in action.sh common.sh post-fs-data.sh service.sh uninstall.sh; do
+    [ -f "$MODPATH/$_f" ] && set_perm "$MODPATH/$_f" 0 0 0755
+done

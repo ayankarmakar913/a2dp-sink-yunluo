@@ -1,7 +1,15 @@
 #!/system/bin/sh
-MODDIR=${0%/*}
-[ -f "$MODDIR/common.sh" ] || MODDIR=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
+# Post-fs-data: apply saved A2DP role properties before system_server & com.android.bluetooth start.
+
+case "$0" in
+    */*) MODDIR=${0%/*} ;;
+    *) MODDIR=. ;;
+esac
+MODDIR=$(cd "$MODDIR" 2>/dev/null && pwd) || MODDIR=/data/adb/modules/a2dp_sink_yunluo
 . "$MODDIR/common.sh"
-if [ -f "$MODE_MARKER" ]; then log "post-fs-data: SOURCE"; set_source_props || true
-elif [ -f "$CONCURRENT_MARKER" ]; then log "post-fs-data: CONCURRENT"; set_concurrent_props || true
-else log "post-fs-data: SINK"; set_sink_props || true; fi
+
+case "$(current_mode)" in
+    source) set_source_props no_overlay ;;
+    concurrent) set_concurrent_props no_overlay ;;
+    *) set_sink_props no_overlay ;;
+esac

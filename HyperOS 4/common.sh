@@ -13,9 +13,19 @@ case "$MODDIR" in
 esac
 
 LOG_FILE=${LOG_FILE:-/data/adb/a2dp_sink_yunluo.log}
+HELPER_LOG=/data/local/tmp/a2dp_sink_yunluo.helper.log
 MODE_MARKER=/data/adb/a2dp_sink_yunluo.disabled
 CONCURRENT_MARKER=/data/adb/a2dp_sink_yunluo.concurrent
+PREV_MODE_MARKER=/data/adb/a2dp_sink_yunluo.prev_mode
+AUTOPAIR_MARKER=/data/adb/a2dp_sink_yunluo.autopair
 WRAPPER_BIN=/data/adb/a2dp-sink-yunluo
+HELPER_DEX_TMP=/data/local/tmp/a2dp_sink_yunluo.dex
+HELPER_SINK_FLAG=/data/local/tmp/a2dp_sink_yunluo.sink
+HELPER_CONCURRENT_FLAG=/data/local/tmp/a2dp_sink_yunluo.concurrent
+HELPER_SOURCE_FLAG=/data/local/tmp/a2dp_sink_yunluo.source
+HELPER_AUTOPAIR_FLAG=/data/local/tmp/a2dp_sink_yunluo.autopair
+HELPER_PID=/data/local/tmp/a2dp_sink_yunluo.helper.pid
+HELPER_CONNECTED_FILE=/data/local/tmp/a2dp_sink_yunluo.connected
 PATCHED_JNI=/data/adb/a2dp_sink_libbluetooth_jni.so
 PATCHED_META=/data/adb/a2dp_sink_libbluetooth_jni.meta
 BT_JNI=/apex/com.android.bt/lib64/libbluetooth_jni.so
@@ -73,8 +83,17 @@ overlay_list() {
     "$ANDROID_CMD" overlay list --user 0 "$OVERLAY_TARGET" 2>/dev/null
 }
 
+_timeout_run() {
+    _t="$1"; shift
+    if [ -x /system/bin/timeout ]; then
+        /system/bin/timeout "$_t" "$@"
+    else
+        "$@"
+    fi
+}
+
 overlay_lookup() {
-    "$ANDROID_CMD" overlay lookup --user 0 "$OVERLAY_TARGET" "$OVERLAY_RES" 2>/dev/null | tail -1
+    _timeout_run 3 "$ANDROID_CMD" overlay lookup --user 0 "$OVERLAY_TARGET" "$OVERLAY_RES" 2>/dev/null | tail -1
 }
 
 ensure_audio_focus_overlay() {
@@ -205,6 +224,219 @@ _find_codec_guard_patch() {
     return 1
 }
 
+_patch_u32_at() {
+    # Args: <file> <dec_off> <expected_le_hex> <new_le_hex> <label>
+    _pf=$1
+    _poff=$2
+    _pexp=$3
+    _pnew=$4
+    _plbl=$5
+
+    _cur4=$(dd if="$_pf" bs=1 skip="$_poff" count=4 status=none | xxd -p -c 8)
+    if [ "$_cur4" != "$_pexp" ]; then
+        log "ERROR: $_plbl unexpected bytes '$_cur4' at $_poff (expected '$_pexp')"
+        return 1
+    fi
+
+    _b0=$(echo "$_pnew" | cut -c1-2)
+    _b1=$(echo "$_pnew" | cut -c3-4)
+    _b2=$(echo "$_pnew" | cut -c5-6)
+    _b3=$(echo "$_pnew" | cut -c7-8)
+    /system/bin/printf "\\x${_b0}\\x${_b1}\\x${_b2}\\x${_b3}" | dd of="$_pf" bs=1 seek="$_poff" conv=notrunc status=none || return 1
+
+    _chk4=$(dd if="$_pf" bs=1 skip="$_poff" count=4 status=none | xxd -p -c 8)
+    if [ "$_chk4" != "$_pnew" ]; then
+        log "ERROR: $_plbl patch verification failed ($_chk4 != $_pnew)"
+        return 1
+    fi
+    return 0
+}
+
+_find_tbz_site() {
+    # Locate a single `tbz w0, #0, +imm` site using a NUL/0x0a-free byte needle and optional 4-byte guard.
+    # Prints "<poff_dec> <orig_le_hex> <new_le_hex>"
+    _stk=$1
+    _lbl=$2
+    _needle_hex=$3
+    _delta=$4
+    _guard_off=${5:-0}
+    _guard_hex=${6:-}
+
+    _esc=$(printf '%s' "$_needle_hex" | sed 's/../\\x&/g')
+    _pat=$(printf "$_esc")
+    _hits=""
+    _cnt=0
+    for _hit in $(grep -boFa "$_pat" "$_stk" 2>/dev/null | cut -d: -f1); do
+        _poff=$((_hit + _delta))
+        [ "$_poff" -ge 0 ] || continue
+        if [ -n "$_guard_hex" ]; then
+            _goff=$((_poff + _guard_off))
+            _glen=$((${#_guard_hex} / 2))
+            _ghx=$(dd if="$_stk" bs=1 skip="$_goff" count="$_glen" status=none | xxd -p -c 32)
+            [ "$_ghx" = "$_guard_hex" ] || continue
+        fi
+        _orig4=$(dd if="$_stk" bs=1 skip="$_poff" count=4 status=none | xxd -p -c 8)
+        _new4=$(awk -v hx="$_orig4" '
+            function hex2dec(h,  i, c, v) {
+                v = 0
+                for (i = 1; i <= length(h); i++) {
+                    c = index("0123456789abcdef", tolower(substr(h, i, 1))) - 1
+                    if (c < 0) return -1
+                    v = v * 16 + c
+                }
+                return v
+            }
+            function dec2le32(v,  b0, b1, b2, b3) {
+                b0 = v % 256; v = int(v / 256)
+                b1 = v % 256; v = int(v / 256)
+                b2 = v % 256; b3 = int(v / 256) % 256
+                return sprintf("%02x%02x%02x%02x", b0, b1, b2, b3)
+            }
+            BEGIN {
+                if (length(hx) != 8) exit 1
+                w = hex2dec(substr(hx,7,2) substr(hx,5,2) substr(hx,3,2) substr(hx,1,2))
+                # tbz w0, #0, +imm14: 0x36000000 .. 0x3607ffe0 with (w % 32) == 0
+                if (w < 905969664 || w > 906493920 || (w % 32) != 0) exit 1
+                imm = int((w - 905969664) / 32)
+                if (imm <= 0 || imm >= 16384) exit 1
+                print dec2le32(335544320 + imm)
+            }' 2>/dev/null)
+        if [ -n "$_new4" ]; then
+            _hits="$_poff $_orig4 $_new4"
+            _cnt=$((_cnt + 1))
+        fi
+    done
+    [ "$_cnt" -eq 1 ] && { echo "$_hits"; return 0; }
+    log "WARNING: $_lbl signature count=$_cnt (expected 1)"
+    return 1
+}
+
+_apply_avrcp_concurrent_patches() {
+    _stk=$1
+    _tmp=$2
+    _applied=0
+    # 6 sites enabling AVRCP remote features (0x965b) / absolute volume when A2DP source+sink are both enabled:
+    # btif_av_get_peer_sep / bta_av A2DP source check gates on tbz w0, #0, +imm.
+    # Leave avrcp_s1 (0x5fe518) and avrcp_s5 (0x7810ec) at stock so:
+    # - s1: second bta_av_api_enable preserves bta_av_cb (source SDP handle & reg_audio)
+    # - s5: Concurrent handle_rc_ctrl_features_all reads peer_tg_features ([x19, #5274])
+    for _spec in \
+        "avrcp_s2:893269793f01086b:-4:12:41250054" \
+        "avrcp_s3:185144f95855:-20:4:a0420091" \
+        "avrcp_s4:195144f9f919:-20:4:e00315aa" \
+        "avrcp_s6:281740f9f40301aaa8831ef8:32:4:880e4039"
+    do
+        _IFS_SAVE=$IFS
+        IFS=:
+        set -- $_spec
+        IFS=$_IFS_SAVE
+        _slbl=$1; _sneedle=$2; _sdelta=$3; _sg_off=$4; _sg_hex=$5
+        _sinfo=$(_find_tbz_site "$_stk" "$_slbl" "$_sneedle" "$_sdelta" "$_sg_off" "$_sg_hex") || continue
+        set -- $_sinfo
+        if _patch_u32_at "$_tmp" "$1" "$2" "$3" "$_slbl"; then
+            _applied=$((_applied + 1))
+        fi
+    done
+    log "Applied $_applied/4 AVRCP Concurrent Mode patches"
+    [ "$_applied" -gt 0 ]
+}
+
+_apply_concurrent_vol_patches() {
+    # 1) avrcp_cat2 (bta_av_api_register @ 0x5feff8): skip 0x110a registering
+    #    Cat-1 0x110c when avrcp.target=false so 0x110b registers 0x110c with Cat-2 (0x0002).
+    # 2) avrcp_sdp_keep (bta_av_api_register @ 0x5ff420): nop `str xzr, [x20, #216]`
+    #    so 0x110b registering second preserves sdp_a2dp_handle.
+    _stk=$1
+    _tmp=$2
+    _vol_applied=0
+
+    _pat_cat2=$(printf '\x08\xc1\x1d\x91\x89\xc2\x41\x79')
+    _c_hits=""
+    _c_cnt=0
+    for _pos in $(grep -boFa "$_pat_cat2" "$_stk" 2>/dev/null | cut -d: -f1); do
+        _off=$((_pos - 8))
+        [ "$_off" -ge 0 ] || continue
+        _hx=$(dd if="$_stk" bs=1 skip="$_off" count=4 status=none | xxd -p -c 8)
+        if [ "$_hx" = "c0020037" ]; then
+            _c_hits="$_off"
+            _c_cnt=$((_c_cnt + 1))
+        fi
+    done
+    if [ "$_c_cnt" -eq 1 ]; then
+        if _patch_u32_at "$_tmp" "$_c_hits" "c0020037" "16000014" "avrcp_cat2"; then
+            _vol_applied=$((_vol_applied + 1))
+        else
+            return 1
+        fi
+    fi
+
+    _pat_sdp=$(printf '\x68\x21\x82\x52')
+    _s_hits=""
+    _s_cnt=0
+    for _pos in $(grep -boFa "$_pat_sdp" "$_stk" 2>/dev/null | cut -d: -f1); do
+        _hx=$(dd if="$_stk" bs=1 skip="$_pos" count=12 status=none | xxd -p -c 24)
+        if [ "$_hx" = "682182529f6e00f9df02086b" ]; then
+            _s_hits="$((_pos + 4))"
+            _s_cnt=$((_s_cnt + 1))
+        fi
+    done
+    if [ "$_s_cnt" -eq 1 ]; then
+        if _patch_u32_at "$_tmp" "$_s_hits" "9f6e00f9" "1f2003d5" "avrcp_sdp_keep"; then
+            _vol_applied=$((_vol_applied + 1))
+        else
+            return 1
+        fi
+    fi
+
+    return 0
+}
+
+_apply_sink_active_kempty_patch() {
+    # Guard set_active_peer_int (peer_sep == A2DP_SOURCE) against RawAddress::kEmpty (00:00:00:00:00:00)
+    # calls from Java AvrcpControllerService/A2dpSinkService.setActiveDevice(null) when a rejected
+    # peripheral closes AVRCP while an active source peer is streaming (prevents muting playback).
+    # Real disconnects still clear active_peer_ natively via BtifAvSink::SetActivePeer(kEmpty).
+    _stk=$1
+    _tmp=$2
+
+    _pat_kempty=$(printf '\x70\x15\xfa\x97\x35\xe0\x9f\x52')
+    _hits=""
+    _cnt=0
+    for _pos in $(grep -boFa "$_pat_kempty" "$_stk" 2>/dev/null | cut -d: -f1); do
+        _p_promise=$(dd if="$_stk" bs=1 skip=$((_pos - 20)) count=4 status=none | xxd -p -c 8)
+        _p_cmp=$(dd if="$_stk" bs=1 skip=$((_pos + 12)) count=4 status=none | xxd -p -c 8)
+        if [ "$_p_promise" = "e00314aa" ] && [ "$_p_cmp" = "1f050471" ]; then
+            _hits="$_pos"
+            _cnt=$((_cnt + 1))
+        fi
+    done
+    [ "$_cnt" -eq 1 ] || {
+        log "WARNING: sink_kempty signature count=$_cnt (expected 1)"
+        return 1
+    }
+
+    _k_applied=0
+    for _kspec in \
+        "$((_hits + 16)):81040054:e1000054:kempty_b1" \
+        "$((_hits + 40)):c1030054:21000054:kempty_b2" \
+        "$((_hits + 44)):40cbff90:690240b9:kempty_ldr" \
+        "$((_hits + 48)):00583c91:6a0a4079:kempty_ldrh" \
+        "$((_hits + 52)):6315fa97:29010a2a:kempty_orr" \
+        "$((_hits + 56)):0800150a:a9fdff34:kempty_cbz" \
+        "$((_hits + 60)):1f050471:21030054:kempty_bne" \
+        "$((_hits + 64)):a1060054:07000014:kempty_skip"
+    do
+        _IFS_SAVE=$IFS
+        IFS=:
+        set -- $_kspec
+        IFS=$_IFS_SAVE
+        _patch_u32_at "$_tmp" "$1" "$2" "$3" "$4" || return 1
+        _k_applied=$((_k_applied + 1))
+    done
+    log "Applied $_k_applied/8 set_active_peer_int kEmpty guard instructions"
+    return 0
+}
+
 prepare_patched_bt_jni() {
     _stk=$(find_stock_bt_jni) || { log "ERROR: stock libbluetooth_jni.so not found"; return 1; }
     if ! grep -qFa "return as codec_config is null" "$_stk" 2>/dev/null; then
@@ -215,10 +447,11 @@ prepare_patched_bt_jni() {
     [ -n "$_orig_sha" ] || return 1
 
     if [ -f "$PATCHED_JNI" ] && [ -f "$PATCHED_META" ]; then
+        _m_ver=""
         _m_orig=""
         _m_patch=""
         . "$PATCHED_META" 2>/dev/null || true
-        if [ "$_m_orig" = "$_orig_sha" ] && [ -n "$_m_patch" ]; then
+        if [ "$_m_ver" = "4" ] && [ "$_m_orig" = "$_orig_sha" ] && [ -n "$_m_patch" ]; then
             _cur_sha=$(sha256sum "$PATCHED_JNI" 2>/dev/null | awk '{print $1}')
             if [ "$_cur_sha" = "$_m_patch" ]; then
                 chown 0:0 "$PATCHED_JNI" 2>/dev/null || true
@@ -231,32 +464,30 @@ prepare_patched_bt_jni() {
 
     _pinfo=$(_find_codec_guard_patch "$_stk") || { log "ERROR: unique bta_av_ssm_execute guard signature not found in $_stk"; return 1; }
     set -- $_pinfo
-    _poff=$1
-    _pexp=$2
-    _pnew=$3
+    _c_off=$1
+    _c_exp=$2
+    _c_new=$3
 
     _tmp="${PATCHED_JNI}.tmp"
     rm -f "$_tmp" 2>/dev/null || true
     cp -f "$_stk" "$_tmp" || { rm -f "$_tmp"; return 1; }
 
-    _cur4=$(dd if="$_tmp" bs=1 skip="$_poff" count=4 status=none | xxd -p -c 8)
-    if [ "$_cur4" != "$_pexp" ]; then
-        log "ERROR: unexpected bytes '$_cur4' at $_poff (expected '$_pexp')"
+    if ! _patch_u32_at "$_tmp" "$_c_off" "$_c_exp" "$_c_new" "codec_guard"; then
         rm -f "$_tmp"
         return 1
     fi
 
-    _b0=$(echo "$_pnew" | cut -c1-2)
-    _b1=$(echo "$_pnew" | cut -c3-4)
-    _b2=$(echo "$_pnew" | cut -c5-6)
-    _b3=$(echo "$_pnew" | cut -c7-8)
-    /system/bin/printf "\\x${_b0}\\x${_b1}\\x${_b2}\\x${_b3}" | dd of="$_tmp" bs=1 seek="$_poff" conv=notrunc status=none || { rm -f "$_tmp"; return 1; }
-
-    _chk4=$(dd if="$_tmp" bs=1 skip="$_poff" count=4 status=none | xxd -p -c 8)
-    if [ "$_chk4" != "$_pnew" ]; then
-        log "ERROR: patch verification failed ($_chk4 != $_pnew)"
-        rm -f "$_tmp"
-        return 1
+    _avrcp_n=0
+    if _apply_avrcp_concurrent_patches "$_stk" "$_tmp"; then
+        _avrcp_n=$_applied
+    fi
+    _vol_n=0
+    if _apply_concurrent_vol_patches "$_stk" "$_tmp"; then
+        _vol_n=$_vol_applied
+    fi
+    _kempty_ok=0
+    if _apply_sink_active_kempty_patch "$_stk" "$_tmp"; then
+        _kempty_ok=1
     fi
 
     chown 0:0 "$_tmp" 2>/dev/null || true
@@ -266,8 +497,8 @@ prepare_patched_bt_jni() {
     [ -x /system/bin/chcon ] && /system/bin/chcon u:object_r:system_lib_file:s0 "$PATCHED_JNI" 2>/dev/null || true
 
     _patch_sha=$(sha256sum "$PATCHED_JNI" 2>/dev/null | awk '{print $1}')
-    printf '_m_orig=%s\n_m_patch=%s\n' "$_orig_sha" "$_patch_sha" > "$PATCHED_META"
-    log "Prepared patched libbluetooth_jni.so (off=$_poff orig=$_pexp new=$_pnew)"
+    printf '_m_ver=4\n_m_orig=%s\n_m_patch=%s\n_m_avrcp=%s\n_m_vol=%s\n_m_kempty=%s\n' "$_orig_sha" "$_patch_sha" "$_avrcp_n" "$_vol_n" "$_kempty_ok" > "$PATCHED_META"
+    log "Prepared patched libbluetooth_jni.so v4 (codec_off=$_c_off orig=$_c_exp new=$_c_new avrcp=$_avrcp_n/4 vol=$_vol_n/2 kempty=$_kempty_ok/1)"
     return 0
 }
 
@@ -426,9 +657,256 @@ source_state_is() {
 current_mode() {
     [ -f "$MODE_MARKER" ] && { echo source; return; }
     [ -f "$CONCURRENT_MARKER" ] && { echo concurrent; return; }
-    [ "$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled)" = "true" ] && [ "$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled)" = "true" ] && { echo concurrent; return; }
-    [ "$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled)" = "true" ] && { echo sink; return; }
-    echo source
+    echo sink
+}
+
+# --- SINK helper daemon (chimes, Auto-Pair, dual-device focus) running as uid=2000 ---
+
+_helper_dex_src() {
+    for _d in "${MODDIR:-}/A2dpSinkHelper.dex" "/data/adb/modules/a2dp_sink_yunluo/A2dpSinkHelper.dex"; do
+        [ -f "$_d" ] && { echo "$_d"; return 0; }
+    done
+    return 1
+}
+
+_ensure_helper_dex() {
+    _src=$(_helper_dex_src) || { log "ERROR: A2dpSinkHelper.dex not found"; return 1; }
+    if [ ! -f "$HELPER_DEX_TMP" ] || ! cmp -s "$_src" "$HELPER_DEX_TMP" 2>/dev/null; then
+        cp -f "$_src" "$HELPER_DEX_TMP" || return 1
+    fi
+    chown 2000:2000 "$HELPER_DEX_TMP" 2>/dev/null || true
+    chmod 0644 "$HELPER_DEX_TMP" 2>/dev/null || true
+    [ -x /system/bin/chcon ] && /system/bin/chcon u:object_r:shell_data_file:s0 "$HELPER_DEX_TMP" 2>/dev/null || true
+    return 0
+}
+
+autopair_enabled() {
+    [ -f "$AUTOPAIR_MARKER" ]
+}
+
+_write_tmp_flag() {
+    : > "$1" 2>/dev/null || return 1
+    chown 2000:2000 "$1" 2>/dev/null || true
+    chmod 0644 "$1" 2>/dev/null || true
+    [ -x /system/bin/chcon ] && /system/bin/chcon u:object_r:shell_data_file:s0 "$1" 2>/dev/null || true
+}
+
+sync_helper_flags() {
+    _cm=$(current_mode)
+    rm -f "$HELPER_SINK_FLAG" "$HELPER_CONCURRENT_FLAG" "$HELPER_SOURCE_FLAG" "$HELPER_AUTOPAIR_FLAG" 2>/dev/null || true
+    case "$_cm" in
+        sink)
+            _write_tmp_flag "$HELPER_SINK_FLAG" || true
+            if autopair_enabled; then
+                _write_tmp_flag "$HELPER_AUTOPAIR_FLAG" || true
+            fi
+            ;;
+        concurrent)
+            _write_tmp_flag "$HELPER_CONCURRENT_FLAG" || true
+            if autopair_enabled; then
+                _write_tmp_flag "$HELPER_AUTOPAIR_FLAG" || true
+            fi
+            ;;
+        source)
+            _write_tmp_flag "$HELPER_SOURCE_FLAG" || true
+            ;;
+    esac
+}
+
+run_helper() {
+    _ensure_helper_dex || return 1
+    CLASSPATH="$HELPER_DEX_TMP" /system/bin/app_process /system/bin A2dpHelperMain "$@"
+}
+
+_find_helper_pids() {
+    ps -A -o PID,ARGS 2>/dev/null | awk '$2 ~ /(^|\/)app_process$/ && ($4 == "A2dpHelperMain" || $4 == "A2dpSinkHelper") && $5 == "daemon" {print $1}'
+}
+
+helper_running() {
+    if [ -f "$HELPER_PID" ]; then
+        _hp=$(cat "$HELPER_PID" 2>/dev/null)
+        if [ -n "$_hp" ] && { tr '\0' ' ' < "/proc/$_hp/cmdline"; } 2>/dev/null | grep -Eq '^(.*\/)?app_process .* (A2dpHelperMain|A2dpSinkHelper) daemon '; then
+            return 0
+        fi
+    fi
+    [ -n "$(_find_helper_pids)" ]
+}
+
+_kill_helper_tree() {
+    _hp_list=$(cat "$HELPER_PID" 2>/dev/null)
+    _pids=$(ps -A -o PID,PPID,ARGS 2>/dev/null | awk -v roots="$_hp_list" '
+        BEGIN {
+            n = split(roots, r)
+            for (i = 1; i <= n; i++) if (r[i] ~ /^[0-9]+$/) want[r[i]] = 1
+        }
+        NR > 1 {
+            pid = $1; ppid = $2
+            if (($3 ~ /(^|\/)app_process$/ && ($5 == "A2dpHelperMain" || $5 == "A2dpSinkHelper") && $6 == "daemon") ||
+                ($3 ~ /(^|\/)logcat$/ && (index($0, "A2dpSinkStateMachine") || index($0, "A2dpSinkStreamHandler") || index($0, "HeadsetStateMachine")) && index($0, "-T"))) {
+                want[pid] = 1
+            }
+            parent[pid] = ppid
+            pids[++cnt] = pid
+        }
+        END {
+            changed = 1
+            while (changed) {
+                changed = 0
+                for (i = 1; i <= cnt; i++) {
+                    p = pids[i]
+                    if (!want[p] && want[parent[p]]) {
+                        want[p] = 1
+                        changed = 1
+                    }
+                }
+            }
+            for (i = 1; i <= cnt; i++) {
+                if (want[pids[i]]) print pids[i]
+            }
+        }')
+    [ -n "$_pids" ] && kill $_pids 2>/dev/null || true
+    rm -f "$HELPER_PID" 2>/dev/null || true
+}
+
+start_helper_daemon() {
+    _force_restart=0
+    [ "${1:-}" = "force" ] && _force_restart=1
+    _src=$(_helper_dex_src) 2>/dev/null || true
+    if [ -n "$_src" ] && [ -f "$HELPER_DEX_TMP" ] && ! cmp -s "$_src" "$HELPER_DEX_TMP" 2>/dev/null; then
+        _force_restart=1
+    fi
+    sync_helper_flags
+    _ensure_helper_dex || return 1
+    if [ "$_force_restart" -eq 0 ] && helper_running; then
+        return 0
+    fi
+
+    if _rp=$(resetprop_bin 2>/dev/null); then
+        set_prop log.tag.A2dpSinkStateMachine D
+        set_prop log.tag.A2dpSinkStreamHandler D
+        set_prop log.tag.AvrcpControllerStateMachine D
+        set_prop log.tag.A2dpStateMachine D
+        set_prop log.tag.HeadsetStateMachine D
+        set_prop log.tag.A2dpService D
+        set_prop log.tag.HeadsetService D
+        set_prop log.tag.A2dpSinkService D
+    fi
+
+    _kill_helper_tree
+    if [ -f "$HELPER_LOG" ]; then
+        _hsz=$(wc -c < "$HELPER_LOG" 2>/dev/null || echo 0)
+        if [ "${_hsz:-0}" -gt 131072 ] 2>/dev/null; then
+            tail -n 100 "$HELPER_LOG" > "${HELPER_LOG}.tmp" 2>/dev/null && mv -f "${HELPER_LOG}.tmp" "$HELPER_LOG" || : > "$HELPER_LOG"
+        fi
+    fi
+    : >> "$HELPER_LOG" 2>/dev/null || true
+    chown 0:0 "$HELPER_LOG" 2>/dev/null || true
+    chmod 0644 "$HELPER_LOG" 2>/dev/null || true
+    [ -x /system/bin/chcon ] && /system/bin/chcon u:object_r:shell_data_file:s0 "$HELPER_LOG" 2>/dev/null || true
+
+    (
+        for _fd in 3 4 5 6 7 8 9; do
+            eval "exec ${_fd}>&-" 2>/dev/null || true
+        done
+        # Also close any inherited pipe FDs > 9 (e.g. root manager WebUI stdout/stderr pipes)
+        # without touching mksh's private FDs like /dev/tty.
+        for _fd_path in /proc/self/fd/*; do
+            _fd=${_fd_path##*/}
+            case "$_fd" in
+                ''|*[!0-9]*) ;;
+                *)
+                    if [ "$_fd" -gt 9 ] && _tgt=$(readlink "$_fd_path" 2>/dev/null); then
+                        case "$_tgt" in
+                            pipe:*) eval "exec ${_fd}>&-" 2>/dev/null || true ;;
+                        esac
+                    fi
+                    ;;
+            esac
+        done
+        # In mksh subshells $$ stays the parent PID; exec a fresh sh so $$ is the child PID,
+        # moving the daemon (and its child logcat) out of Termux/WebUI app cgroups.
+        exec /system/bin/sh -c '
+            for _cg in \
+                /sys/fs/cgroup/cgroup.procs \
+                /dev/memcg/cgroup.procs \
+                /dev/cpuset/cgroup.procs \
+                /dev/cpuctl/cgroup.procs \
+                /dev/blkio/cgroup.procs \
+                /dev/stune/cgroup.procs \
+                /sys/fs/cgroup/memory/cgroup.procs \
+                /sys/fs/cgroup/freezer/cgroup.procs; do
+                [ -w "$_cg" ] && echo "$$" > "$_cg" 2>/dev/null || true
+            done
+            CLASSPATH="$1" exec /system/bin/app_process /system/bin A2dpHelperMain daemon "$2" "$3" "$4" "$5"
+        ' a2dp_helper_launch "$HELPER_DEX_TMP" "$HELPER_SINK_FLAG" "$HELPER_AUTOPAIR_FLAG" "$HELPER_CONCURRENT_FLAG" "$HELPER_SOURCE_FLAG"
+    ) </dev/null >> "$HELPER_LOG" 2>&1 &
+    _i=0
+    while [ "$_i" -lt 10 ]; do
+        _hp=$(_find_helper_pids | head -n 1)
+        if [ -n "$_hp" ]; then
+            printf '%s\n' "$_hp" > "$HELPER_PID"
+            log "Started A2dpHelperMain daemon (pid=$_hp)"
+            return 0
+        fi
+        sleep 0.1 2>/dev/null || sleep 1
+        _i=$((_i + 1))
+    done
+    log "WARNING: A2dpHelperMain daemon PID not confirmed after launch"
+    return 1
+}
+
+stop_helper_daemon() {
+    rm -f "$HELPER_SINK_FLAG" "$HELPER_CONCURRENT_FLAG" "$HELPER_SOURCE_FLAG" "$HELPER_AUTOPAIR_FLAG" "$HELPER_CONNECTED_FILE" 2>/dev/null || true
+    _kill_helper_tree
+    if bt_state_is ON; then
+        _sm=$(run_helper scanmode get 2>/dev/null | tail -n 1)
+        if [ "$_sm" = "23" ]; then
+            run_helper scanmode 21 >/dev/null 2>&1 || true
+            log "Restored BT scan mode 21 (connectable)"
+        fi
+    fi
+}
+
+set_autopair() {
+    _act=${1:-toggle}
+    _cm=$(current_mode)
+    if [ "$_cm" = "source" ]; then
+        echo "Always Searchable is only available in SINK or CONCURRENT mode."
+        return 1
+    fi
+    if [ "$_act" = "toggle" ]; then
+        if autopair_enabled; then
+            _act=off
+        else
+            _act=on
+        fi
+    fi
+    case "$_act" in
+        on|enable|1|true)
+            mkdir -p /data/adb 2>/dev/null || true
+            : > "$AUTOPAIR_MARKER"
+            sync_helper_flags
+            start_helper_daemon || true
+            if bt_state_is ON; then
+                run_helper scanmode 23 >/dev/null 2>&1 || true
+            fi
+            log "Always Searchable enabled (discoverable) in $_cm mode"
+            echo "Always Searchable: ON (discoverable)."
+            ;;
+        off|disable|0|false)
+            rm -f "$AUTOPAIR_MARKER" 2>/dev/null || true
+            sync_helper_flags
+            if bt_state_is ON; then
+                run_helper scanmode 21 >/dev/null 2>&1 || true
+            fi
+            log "Always Searchable disabled (scan mode connectable) in $_cm mode"
+            echo "Always Searchable: OFF."
+            ;;
+        *)
+            echo "Usage: searchable|autopair [on|off|toggle]"
+            return 1
+            ;;
+    esac
 }
 
 _states_ok() {
@@ -449,6 +927,11 @@ restart_bluetooth() {
         *) return 1 ;;
     esac
     _rp=$(resetprop_bin) || { log "ERROR: resetprop not found"; return 1; }
+
+    stop_helper_daemon || true
+    if bt_state_is ON; then
+        run_helper focus-reset >/dev/null 2>&1 || true
+    fi
 
     _attempt=1
     while [ "$_attempt" -le 3 ]; do
@@ -484,6 +967,17 @@ restart_bluetooth() {
                 sleep 1
                 if _states_ok "$_mode"; then
                     log "BT states OK for $_mode"
+                    start_helper_daemon || true
+                    run_helper enforce-policy "$_mode" >/dev/null 2>&1 || true
+                    if [ "$_mode" = "sink" ] || [ "$_mode" = "concurrent" ]; then
+                        if autopair_enabled; then
+                            run_helper scanmode 23 >/dev/null 2>&1 || true
+                        else
+                            run_helper scanmode 21 >/dev/null 2>&1 || true
+                        fi
+                    elif [ "$_mode" = "source" ]; then
+                        run_helper scanmode 21 >/dev/null 2>&1 || true
+                    fi
                     return 0
                 fi
             fi
@@ -512,7 +1006,21 @@ restart_bluetooth() {
     _i=0
     while [ "$_i" -lt 30 ]; do
         _apply_mode_props "$_mode" no_overlay >/dev/null 2>&1 || true
-        _states_ok "$_mode" && { log "BT states OK for $_mode (final attempt)"; return 0; }
+        _states_ok "$_mode" && {
+            log "BT states OK for $_mode (final attempt)"
+            start_helper_daemon || true
+            run_helper enforce-policy "$_mode" >/dev/null 2>&1 || true
+            if [ "$_mode" = "sink" ] || [ "$_mode" = "concurrent" ]; then
+                if autopair_enabled; then
+                    run_helper scanmode 23 >/dev/null 2>&1 || true
+                else
+                    run_helper scanmode 21 >/dev/null 2>&1 || true
+                fi
+            elif [ "$_mode" = "source" ]; then
+                run_helper scanmode 21 >/dev/null 2>&1 || true
+            fi
+            return 0
+        }
         sleep 2
         _i=$((_i + 2))
     done
@@ -521,12 +1029,31 @@ restart_bluetooth() {
 
 show_status() {
     _mode=$(current_mode)
+    _prev=$(cat "$PREV_MODE_MARKER" 2>/dev/null)
+    case "$_prev" in sink|source) ;; *) _prev=none ;; esac
+    if [ "$_mode" = "sink" ] || [ "$_mode" = "concurrent" ]; then
+        if autopair_enabled; then
+            _ap="ON (discoverable)"
+        else
+            _ap="OFF"
+        fi
+    else
+        _ap="unavailable (SINK/CONCURRENT)"
+    fi
+    if helper_running; then
+        _sh="running"
+    else
+        _sh="stopped"
+    fi
     echo "=== A2DP mode status (yunluo HyperOS 4) ==="
     case "$_mode" in
         sink) echo "mode:                      SINK (tablet receives audio)" ;;
         source) echo "mode:                      SOURCE (normal Bluetooth output)" ;;
         concurrent) echo "mode:                      CONCURRENT (source+sink, EXPERIMENTAL)" ;;
     esac
+    echo "previous mode:             $_prev"
+    echo "always searchable:         $_ap"
+    echo "helper guard:              $_sh"
     echo "source property:           $($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled)"
     echo "sink property:             $($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled)"
     echo "avrcp tgt / ctrl:          $($ANDROID_GETPROP bluetooth.profile.avrcp.target.enabled) / $($ANDROID_GETPROP bluetooth.profile.avrcp.controller.enabled)"
@@ -545,10 +1072,29 @@ show_status() {
     fi
     echo "native sink patch:         $_np"
 
-    _dump=$("$ANDROID_DUMPSYS" bluetooth_manager 2>/dev/null)
-    _peer=$(printf '%s\n' "$_dump" | awk '/A2DP Sink State/{f=1} f&&/Active peer:/{print $3; exit}')
-    case "$_peer" in ""|null|00:00:00:00:00:00) _peer=none ;; esac
-    echo "sink active peer:          $_peer"
-    echo
-    printf '%s\n' "$_dump" | grep -E 'A2DP Source State|A2DP Sink State|SDP A2DP|A2dpSinkService|Active Device =|Desired Volume Strategy|mVolumeHandler' | head -n 14
+    _conn=""
+    if helper_running && [ -s "$HELPER_CONNECTED_FILE" ]; then
+        _conn=$(head -n 1 "$HELPER_CONNECTED_FILE" 2>/dev/null | tr -d '\r')
+    fi
+
+    _timeout_run 5 "$ANDROID_DUMPSYS" bluetooth_manager 2>/dev/null | awk -v ext_conn="$_conn" '
+        /A2DP Sink State/ { sec = "sink" }
+        /A2DP Source State/ { sec = "src" }
+        /^Profile: / { sec = "" }
+        !ext_conn && (sec == "sink" || sec == "src") && /Active peer:/ {
+            v = $3
+            if (v != "" && v != "null" && v != "00:00:00:00:00:00" && !seen[v]++) {
+                peers = (peers ? peers ", " : "") v
+            }
+        }
+        /A2DP Source State|A2DP Sink State|SDP A2DP|A2dpSinkService|Active Device =|Desired Volume Strategy|mVolumeHandler/ {
+            if (n < 14) lines[++n] = $0
+        }
+        END {
+            c = ext_conn ? ext_conn : (peers ? peers : "none")
+            print "connected devices:         " c
+            print "sink active peer:          " c
+            print ""
+            for (i = 1; i <= n; i++) print lines[i]
+        }'
 }

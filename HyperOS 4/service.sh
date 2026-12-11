@@ -78,3 +78,6 @@ if [ "$_mode" = "sink" ] || [ "$_mode" = "concurrent" ]; then
         fi
     fi
 fi
+
+sync_helper_flags || true
+start_helper_daemon || true

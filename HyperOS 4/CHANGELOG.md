@@ -1,5 +1,11 @@
 # Changelog (HyperOS 4 / Android 17)
 
+## v2.1.0
+- **CONCURRENT mode mute & volume sync fixes:** Patch `libbluetooth_jni.so` (`_m_ver=4`) to enable AVRCP Cat-2/SDP/Absolute Volume in `CONCURRENT` mode (`avrcp_cat2`, `avrcp_sdp_keep`, `avrcp_s2..s6`) and block stray `RawAddress::kEmpty` calls in `set_active_peer_int` so turning on headphones while streaming from a phone no longer mutes playback.
+- **Single-source lock & full mode isolation:** Strictly allow **1 connected Source device (phone)** at a time in `SINK` and `CONCURRENT` modes (automatically unlocking other paired phones on disconnect), keep phones & headphones mutually isolated in `CONCURRENT`, and allow **multiple headphones (`ROLE_SINK`)** concurrently in `SOURCE` / `CONCURRENT`.
+- **Chimes, Always Searchable & defaults:** Fresh installs now start in `SINK` mode with `Always Searchable: OFF`; **Always Searchable** (`searchable` / `autopair`) works in both `SINK` and `CONCURRENT`; connect/disconnect audio chimes work reliably in both `SINK` and `CONCURRENT`.
+- **WebUI redesign & Diagnostics export:** Replaced raw debug/duplicate status cards with clean **`Current Mode`**, **`Sink Helper`**, and multi-device **`Connected Devices`** (names + MACs) cards plus conditional health alerts, yellow `Switch to Sink` / blue `Switch to Source` controls, fixed SukiSU WebUI bridge/pipe FD hangs, and updated **`Diagnostics`** to save a shareable `.txt` report straight to `/storage/emulated/0/Download/`.
+
 ## v2.0.1
 - Enable two-way **AVRCP Absolute Volume sync** in SINK/CONCURRENT mode (`bluetooth.profile.avrcp.controller.enabled=true`, `avrcp.target.enabled=false`, plus `persist.bluetooth.avrcp.*`), while restoring `avrcp.target.enabled=true` cleanly in SOURCE mode.
 - Enables synchronized mobile ↔ tablet volume slider / Control Center updates, full-scale A2DP audio levels matching native playback when Absolute Volume is negotiated, and track metadata display via `AvrcpControllerService`.
