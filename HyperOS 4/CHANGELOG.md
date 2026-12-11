@@ -1,5 +1,10 @@
 # Changelog (HyperOS 4 / Android 17)
 
+## v2.1.1
+- **WebUI colors & card copy:** Applied a consistent mode color scheme across pills, cards, and action buttons (**Blue** = `SOURCE`, **Green** = `SINK`, **Yellow** = `CONCURRENT`), highlighted **`Always Searchable: ON`** in translucent red, and simplified **`Helper Guard`** / **`Current Mode`** labels to neutral device terminology.
+- **Refined `Activity Log`:** Shows a concise per-component status checklist (`Current Mode`, `Always Searchable`, `Helper Guard`, `Audio Focus Overlay`, `Native Sink Patch`, `A2DP Profiles`, `AVRCP Volume Sync`, `Connected Devices`) followed cleanly by the latest **`Startup & Runtime Logs`** from mode activation through `guards active`.
+- **Deduplicated status & full Diagnostics capture:** Removed duplicate `sink active peer:` / repeated `Active Device =` lines from `status`, extended boot helper PID confirmation to 3s, and upgraded **`Diagnostics`** to include full trimmed module/helper logs, Bluetooth profile/bonded state sections, audio focus stack, cross-process logcat (`main,system`), and clean pipe redirection to `/storage/emulated/0/Download/` without SELinux Binder denials.
+
 ## v2.1.0
 - **CONCURRENT mode mute & volume sync fixes:** Patch `libbluetooth_jni.so` (`_m_ver=4`) to enable AVRCP Cat-2/SDP/Absolute Volume in `CONCURRENT` mode (`avrcp_cat2`, `avrcp_sdp_keep`, `avrcp_s2..s6`) and block stray `RawAddress::kEmpty` calls in `set_active_peer_int` so turning on headphones while streaming from a phone no longer mutes playback.
 - **Single-source lock & full mode isolation:** Strictly allow **1 connected Source device (phone)** at a time in `SINK` and `CONCURRENT` modes (automatically unlocking other paired phones on disconnect), keep phones & headphones mutually isolated in `CONCURRENT`, and allow **multiple headphones (`ROLE_SINK`)** concurrently in `SOURCE` / `CONCURRENT`.

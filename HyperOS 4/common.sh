@@ -620,11 +620,12 @@ _apply_mode_props() {
 }
 
 bt_service_cmd() {
+    _ts=$(date '+%Y-%m-%d %H:%M:%S')
     _out=$("$ANDROID_CMD" bluetooth_manager "$1" 2>&1)
-    echo "$_out" >> "$LOG_FILE" 2>/dev/null || true
+    [ -n "$_out" ] && printf '%s\n' "$_out" | awk -v ts="$_ts" '{print "[" ts "] " $0}' >> "$LOG_FILE" 2>/dev/null || true
     echo "$_out" | grep -qiE 'Success|enabled|disabled' && return 0
     _out=$("$ANDROID_SVC" bluetooth "$1" 2>&1)
-    echo "$_out" >> "$LOG_FILE" 2>/dev/null || true
+    [ -n "$_out" ] && printf '%s\n' "$_out" | awk -v ts="$_ts" '{print "[" ts "] " $0}' >> "$LOG_FILE" 2>/dev/null || true
     echo "$_out" | grep -qi 'Success'
 }
 
@@ -841,7 +842,7 @@ start_helper_daemon() {
         ' a2dp_helper_launch "$HELPER_DEX_TMP" "$HELPER_SINK_FLAG" "$HELPER_AUTOPAIR_FLAG" "$HELPER_CONCURRENT_FLAG" "$HELPER_SOURCE_FLAG"
     ) </dev/null >> "$HELPER_LOG" 2>&1 &
     _i=0
-    while [ "$_i" -lt 10 ]; do
+    while [ "$_i" -lt 30 ]; do
         _hp=$(_find_helper_pids | head -n 1)
         if [ -n "$_hp" ]; then
             printf '%s\n' "$_hp" > "$HELPER_PID"
@@ -1027,6 +1028,59 @@ restart_bluetooth() {
     _states_ok "$_mode"
 }
 
+_recent_mode_logs() {
+    echo "=== Startup & Runtime Logs ==="
+    if [ -f "$LOG_FILE" ]; then
+        tail -n 100 "$LOG_FILE" 2>/dev/null | awk '
+            /No such process/ || /^[[:space:]]*$/ { next }
+            {
+                lines[++n] = $0
+                if (!in_ses && $0 ~ /\] (mode=|restarting BT for )/) {
+                    start_i = n
+                    in_ses = 1
+                }
+                if ($0 ~ /\] (Started A2dpHelperMain|WARNING: A2dpHelperMain)/) {
+                    in_ses = 0
+                }
+            }
+            END {
+                s = (start_i > 0) ? start_i : (n > 18 ? n - 17 : 1)
+                if (n - s > 22) {
+                    for (i = s; i < s + 6; i++) print lines[i]
+                    print "..."
+                    for (i = n - 14; i <= n; i++) print lines[i]
+                } else {
+                    for (i = s; i <= n; i++) print lines[i]
+                }
+            }'
+    fi
+    if [ -f "$HELPER_LOG" ]; then
+        tail -n 100 "$HELPER_LOG" 2>/dev/null | awk '
+            /^libc: / || /^[[:space:]]*$/ { next }
+            {
+                lines[++n] = $0
+                if ($0 ~ /\[helper\] daemon started/) {
+                    h_start = n; seen_daemon = 1
+                } else if ($0 ~ /\[helper-ex\] guards active/) {
+                    if (!seen_daemon || (n - h_start > 3)) {
+                        h_start = n
+                    }
+                    seen_daemon = 0
+                }
+            }
+            END {
+                s = (h_start > 0) ? h_start : (n > 12 ? n - 11 : 1)
+                if (n - s > 18) {
+                    for (i = s; i < s + 4; i++) print lines[i]
+                    print "..."
+                    for (i = n - 11; i <= n; i++) print lines[i]
+                } else {
+                    for (i = s; i <= n; i++) print lines[i]
+                }
+            }'
+    fi
+}
+
 show_status() {
     _mode=$(current_mode)
     _prev=$(cat "$PREV_MODE_MARKER" 2>/dev/null)
@@ -1088,13 +1142,16 @@ show_status() {
             }
         }
         /A2DP Source State|A2DP Sink State|SDP A2DP|A2dpSinkService|Active Device =|Desired Volume Strategy|mVolumeHandler/ {
-            if (n < 14) lines[++n] = $0
+            norm = $0
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", norm)
+            if (!line_seen[norm]++ && n < 14) lines[++n] = $0
         }
         END {
             c = ext_conn ? ext_conn : (peers ? peers : "none")
             print "connected devices:         " c
-            print "sink active peer:          " c
             print ""
             for (i = 1; i <= n; i++) print lines[i]
         }'
+    echo
+    _recent_mode_logs
 }

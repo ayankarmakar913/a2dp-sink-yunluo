@@ -9,8 +9,8 @@ A Magisk / KernelSU / SukiSU / APatch module for **Redmi Pad (`yunluo`)** that s
 
 | Folder | Target ROM / Android | Current Release | Flashable Zip |
 | --- | --- | --- | --- |
-| [`HyperOS 4/`](./HyperOS%204) | **HyperOS 4** (`OS4.0.0.x`, **Android 17 / SDK 37**) | `v2.1.0` | `A2DP-Sink-RedmiPad-yunluo-HyperOS4-v2.1.0.zip` |
-| [`HyperOS 2/`](./HyperOS%202) | **HyperOS 2** (port, **Android 15 / SDK 35**) | `v1.1.0` | `A2DP-Sink-RedmiPad-yunluo-HyperOS2-v1.1.0.zip` |
+| [`HyperOS 4/`](./HyperOS%204) | **HyperOS 4** (`OS4.0.0.x`, **Android 17 / SDK 37**) | `v2.1.1` | `A2DP-Sink-RedmiPad-yunluo-HyperOS4-v2.1.1.zip` |
+| [`HyperOS 2/`](./HyperOS%202) | **HyperOS 2** (port, **Android 15 / SDK 35**) | `v1.1.1` | `A2DP-Sink-RedmiPad-yunluo-HyperOS2-v1.1.1.zip` |
 
 Download the zip matching your ROM from [**Releases**](https://github.com/ayankarmakar913/a2dp-sink-yunluo/releases/latest). Both flashable zips and both changelogs are included on every release page.
 
@@ -18,8 +18,8 @@ Download the zip matching your ROM from [**Releases**](https://github.com/ayanka
 
 - **TARGETED FOR: Redmi Pad (`yunluo`, `22081283G`, MTK)** running either **HyperOS 2 (Android 15)** or **HyperOS 4 (Android 17)**. Flash the zip built for your ROM version, and do **NOT** flash this blindly on unrelated devices or random ROMs unless you accept the consequences.
 - **Tested on:**
-  - **HyperOS 4 (`v2.1.0`):** Redmi Pad (`yunluo`), **`OS4.0.0.6.XAKCNXM`** (**Android 17 / SDK 37**), rooted with **KernelSU `3.0.0`** / **SukiSU** (AAC playback, two-way AVRCP Absolute Volume sync, CONCURRENT isolation, and SINK/CONCURRENT chimes verified from OnePlus 9RT 5G & realme Buds T200x).
-  - **HyperOS 2 (`v1.1.0`):** Redmi Pad (`yunluo`, `22081283G`), **`AP3A.240905.015.A2`** (HyperOS 2 port, **Android 15 / SDK 35**), rooted with **SukiSU**.
+  - **HyperOS 4 (`v2.1.1`):** Redmi Pad (`yunluo`), **`OS4.0.0.6.XAKCNXM`** (**Android 17 / SDK 37**), rooted with **KernelSU `3.0.0`** / **SukiSU** (AAC playback, two-way AVRCP Absolute Volume sync, CONCURRENT isolation, and SINK/CONCURRENT chimes verified from OnePlus 9RT 5G & realme Buds T200x).
+  - **HyperOS 2 (`v1.1.1`):** Redmi Pad (`yunluo`, `22081283G`), **`AP3A.240905.015.A2`** (HyperOS 2 port, **Android 15 / SDK 35**), rooted with **SukiSU**.
   - Magisk, KernelSU, SukiSU, and APatch layouts are supported.
 - **ROM & BT stack specific:** Relies on MediaTek/Xiaomi A2DP and AVRCP property handling (`avrcp.controller` in Sink/Concurrent mode for two-way volume sync, `avrcp.target` in Source mode), audio-focus overlays (`com.android.shell:A2dpSinkFocus`), and the lightweight `A2dpHelperMain` guard daemon. On **HyperOS 4**, it also patches Xiaomi/MTK's `/apex/com.android.bt/lib64/libbluetooth_jni.so` on-device into `/data/adb/a2dp_sink_libbluetooth_jni.so` (SHA-256 verified against the APEX binary; bind-mounted only in SINK/CONCURRENT mode) to fix the `bta_av_ssm.cc` `codec_config == null` disconnect, enable Concurrent AVRCP Absolute Volume sync, and block stray `kEmpty` active-peer resets.
 - **Root & runtime modifications:** Changes Bluetooth profile/persist properties, manages the `A2dpSinkFocus` overlay, restarts `com.android.bluetooth` on mode changes, enforces single-source / mode isolation policies via `A2dpHelperMain`, and manages namespace mounts on HyperOS 4.
@@ -35,15 +35,15 @@ You are flashing root-level Bluetooth modifications downloaded from GitHub onto 
 
 ## Install & control
 
-1. Download the zip matching your ROM from [**Releases**](https://github.com/ayankarmakar913/a2dp-sink-yunluo/releases/latest) (`A2DP-Sink-RedmiPad-yunluo-HyperOS4-v2.1.0.zip` or `A2DP-Sink-RedmiPad-yunluo-HyperOS2-v1.1.0.zip`) and flash it in **KernelSU / SukiSU / Magisk / APatch**, then **reboot**.
+1. Download the zip matching your ROM from [**Releases**](https://github.com/ayankarmakar913/a2dp-sink-yunluo/releases/latest) (`A2DP-Sink-RedmiPad-yunluo-HyperOS4-v2.1.1.zip` or `A2DP-Sink-RedmiPad-yunluo-HyperOS2-v1.1.1.zip`) and flash it in **KernelSU / SukiSU / Magisk / APatch**, then **reboot**.
    - Fresh installs start in **SINK** mode (`Always Searchable: OFF`); upgrades preserve your existing configuration.
    - Both ROM variants include `updateJson` auto-update support inside `module.prop` so compatible root managers notify you when updates for your installed ROM variant arrive.
 2. **WebUI** (if supported by your root manager): module → **WebUI**.
-   - **Status cards:** **`Current Mode`**, **`Sink Helper`** (live guard daemon status), and **`Connected Devices`** (displays friendly names & MACs for a connected phone or multiple connected headphones), plus an automatic health alert banner if the daemon or overlay/patch needs attention.
+   - **Status cards & Activity Log:** **`Current Mode`**, **`Helper Guard`** (live guard daemon status), and **`Connected Devices`** (displays friendly names & MACs for a connected source or multiple connected outputs), an automatic health alert banner if the guard or overlay/patch needs attention, plus an **Activity Log** checklist and live startup/runtime logs.
    - **Controls:**
-     - **Switch to Source** *(blue)* / **Switch to Sink** *(yellow)* (grayed out while in `CONCURRENT` mode)
-     - **Always Searchable: ON/OFF** (available in `SINK` & `CONCURRENT`, makes tablet discoverable so phones can find & pair without opening BT Settings)
-     - **Concurrent (Exp)** (tap to enable Concurrent mode; tap again to return to your previous mode)
+     - **Switch to Source** *(blue)* / **Switch to Sink** *(green)* (grayed out while in `CONCURRENT` mode)
+     - **Always Searchable: ON/OFF** (available in `SINK` & `CONCURRENT`, highlighted translucent red when active so sources can find & pair without opening BT Settings)
+     - **Concurrent (Exp)** *(yellow)* (tap to enable Concurrent mode; tap again to return to your previous mode)
      - **Restart Bluetooth** & **Refresh Status**
      - **Diagnostics** (captures a full report & recent BT/Audio logs straight to internal storage `/storage/emulated/0/Download/a2dp_sink_yunluo_diag_*.txt`)
    - *If your root manager does not expose a WebUI shell bridge (`ksu`/`kernelsu`/`apatch`), use the Action button or root CLI below.*
@@ -88,8 +88,8 @@ Uninstalling runs `uninstall.sh` to unlock any guarded profiles, disable `A2dpSi
 
 ## Repo contents
 
-- [`HyperOS 2/`](./HyperOS%202) — Module source for HyperOS 2 (Android 15, `v1.1.0`)
-- [`HyperOS 4/`](./HyperOS%204) — Module source for HyperOS 4 (Android 17, `v2.1.0`)
+- [`HyperOS 2/`](./HyperOS%202) — Module source for HyperOS 2 (Android 15, `v1.1.1`)
+- [`HyperOS 4/`](./HyperOS%204) — Module source for HyperOS 4 (Android 17, `v2.1.1`)
 - [`LICENSE`](./LICENSE) — MIT
 
 ## Disclaimer

@@ -18,25 +18,40 @@ _diag_dir() {
 }
 
 _capture_diag() {
-    _lines=${1:-150}
+    _lines=${1:-350}
     _dir=$(_diag_dir)
     _ts=$(date '+%Y%m%d_%H%M%S')
     _out="$_dir/a2dp_sink_yunluo_diag_${_ts}.txt"
     {
         echo "=== A2DP Sink/Source Diagnostics (yunluo HyperOS 4) ==="
         echo "date: $(date)"
+        echo "uptime: $(uptime 2>/dev/null || cat /proc/uptime 2>/dev/null)"
         echo "module: $(grep '^version=' "$MODDIR/module.prop" 2>/dev/null | cut -d= -f2) ($(grep '^versionCode=' "$MODDIR/module.prop" 2>/dev/null | cut -d= -f2))"
         echo "rom: $($ANDROID_GETPROP ro.build.display.id) / $($ANDROID_GETPROP ro.mi.os.version.name)"
         echo "sdk: $($ANDROID_GETPROP ro.build.version.sdk)"
         echo
         show_status
         echo
+        echo "=== Module Files, Markers & Flags ==="
+        ls -la "$MODDIR" /data/adb/a2dp_sink_yunluo* /data/local/tmp/a2dp_sink_yunluo* 2>&1 || true
+        if [ -f "$MODDIR/A2dpSinkHelper.dex" ] && [ -f "$HELPER_DEX_TMP" ]; then
+            if cmp -s "$MODDIR/A2dpSinkHelper.dex" "$HELPER_DEX_TMP"; then
+                echo "dex_sync: match"
+            else
+                echo "dex_sync: MISMATCH"
+            fi
+        fi
+        [ -f "$PREV_MODE_MARKER" ] && echo "prev_mode_marker: $(cat "$PREV_MODE_MARKER" 2>/dev/null)"
+        echo
         echo "=== Overlay & Properties ==="
         overlay_list 2>&1 || true
-        /system/bin/getprop | grep -iE 'bluetooth\.profile\.(a2dp|avrcp)|persist\.bluetooth\.a2dp' | sort
+        /system/bin/getprop | grep -iE 'bluetooth\.profile\.|persist\.bluetooth\.|bluetooth\.device\.|log\.tag\.(A2dp|Avrcp|Headset)' | sort
         echo
-        echo "=== Guard Locks ==="
+        echo "=== Guard Locks & Connected Cache ==="
+        echo "-- guard_locks --"
         cat /data/adb/a2dp_sink_yunluo.guard_locks 2>/dev/null || echo "(none)"
+        echo "-- connected_file --"
+        cat "$HELPER_CONNECTED_FILE" 2>/dev/null || echo "(none)"
         echo
         echo "=== Native Patch Cache & Mounts ==="
         ls -la "$PATCHED_JNI" "$PATCHED_META" 2>&1 || true
@@ -49,25 +64,39 @@ _capture_diag() {
         _btp=$(pidof com.android.bluetooth 2>/dev/null | awk '{print $1}')
         [ -n "$_btp" ] && grep "libbluetooth_jni" "/proc/$_btp/maps" 2>/dev/null | head -n 4 || true
         echo
-        echo "=== Bluetooth Processes ==="
-        ps -A 2>/dev/null | grep -iE 'bluetooth|A2dpHelperMain' || true
+        echo "=== Bluetooth & Helper Processes ==="
+        ps -A 2>/dev/null | grep -iE 'bluetooth|A2dpHelperMain|A2dpSinkHelper|A2dpSinkStateMachine' || true
         echo
-        echo "=== Audio BT Section ==="
-        _timeout_run 5 "$ANDROID_DUMPSYS" audio 2>/dev/null | grep -iE 'BT profile|A2DP|mAvrcp|MediaFocusControl' -A 2 | tail -n 30 || true
+        echo "=== Bluetooth Manager Profiles & Bonded State ==="
+        _timeout_run 6 "$ANDROID_DUMPSYS" bluetooth_manager 2>/dev/null | awk '
+            /^AdapterProperties|^Bonded devices|^Profile: (A2dpService|A2dpSinkService|HeadsetService|AvrcpControllerService|AvrcpTargetService)|^A2DP (Peers|Source|Sink) State|^BTA AV State/ {
+                sec = $0; keep = 1; cnt = 0; print ""; print $0; next
+            }
+            /^Profile: |^[A-Z][A-Za-z0-9 ]+:/ {
+                if (keep && $0 !~ /^(  |Source:|Sink:|State|Active|Max|SDP|Connected|Registered|Disabling|SCO|Default|mMax|mActive|mVolume|Desired|provider)/) keep = 0
+            }
+            keep && cnt < 80 { print; cnt++ }
+        ' || true
         echo
-        echo "=== Module Log (tail -n 120) ==="
-        tail -n 120 "$LOG_FILE" 2>/dev/null || echo "(no module log yet)"
+        echo "=== Audio Focus & BT Routing (dumpsys audio) ==="
+        _timeout_run 5 "$ANDROID_DUMPSYS" audio 2>/dev/null | awk '
+            /Audio Focus stack entries/ { f=1; c=0 }
+            f { print; if (++c > 60 || /No external focus policy/) f=0; next }
+            /BT profile|A2DP|mAvrcp|MediaFocusControl/ { print; a=2; next }
+            a > 0 { print; a-- }
+        ' | tail -n 120 || true
         echo
-        echo "=== Helper Daemon Log (tail -n 120) ==="
-        tail -n 120 "$HELPER_LOG" 2>/dev/null || echo "(no helper log yet)"
+        echo "=== Module Log (full) ==="
+        cat "$LOG_FILE" 2>/dev/null || echo "(no module log yet)"
         echo
-        echo "=== Recent BT/Audio Logcat ==="
-        if [ -n "$_btp" ]; then
-            /system/bin/logcat -d -t 400 --pid="$_btp" 2>/dev/null | grep -iE 'a2dp|avrcp|BluetoothManagerService|AdapterService|AudioFocus|bt_btif|bta_av|btif_av|BtifAvrcp|AAudio' | tail -n "$_lines" || true
-        else
-            /system/bin/logcat -d -t 300 2>/dev/null | grep -iE 'a2dp|avrcp|BluetoothManagerService|AudioFocus' | tail -n "$_lines" || true
-        fi
-    } > "$_out" 2>&1
+        echo "=== Helper Daemon Log (full) ==="
+        cat "$HELPER_LOG" 2>/dev/null || echo "(no helper log yet)"
+        echo
+        echo "=== Recent Cross-Process BT/Audio/Helper Logcat (last $_lines matches) ==="
+        /system/bin/logcat -d -b main,system -t 8000 2>/dev/null \
+            | grep -iE 'a2dp|avrcp|BluetoothManagerService|AdapterService|AudioService|AudioFocus|AudioFlinger|MediaFocusControl|A2dpHelperMain|A2dpSinkHelper|helper-ex|bt_btif|bta_av|btif_av|BtifAvrcp|AAudio' \
+            | tail -n "$_lines" || true
+    } 2>&1 | cat > "$_out"
     chmod 0664 "$_out" 2>/dev/null || true
 
     echo "Saved diagnostics log to:"
@@ -146,7 +175,7 @@ case "$ACTION" in
         fi
         ;;
     diag|debug|logs)
-        _capture_diag "${2:-80}"
+        _capture_diag "${2:-350}"
         ;;
     *)
         echo "Usage: ${0##*/} [toggle|on|off|concurrent|searchable [on|off|toggle]|autopair [on|off|toggle]|restart|status|diag [lines]]"

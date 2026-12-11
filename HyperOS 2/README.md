@@ -25,11 +25,11 @@ You are choosing to flash root-level code from the internet onto your device.
 
 ## Install & control
 
-1. Download `A2DP-Sink-RedmiPad-yunluo-HyperOS2-v1.1.0.zip` from [**Releases**](https://github.com/ayankarmakar913/a2dp-sink-yunluo/releases/latest) and install in **SukiSU / KernelSU / Magisk / APatch**, then **reboot**.
+1. Download `A2DP-Sink-RedmiPad-yunluo-HyperOS2-v1.1.1.zip` from [**Releases**](https://github.com/ayankarmakar913/a2dp-sink-yunluo/releases/latest) and install in **SukiSU / KernelSU / Magisk / APatch**, then **reboot**.
    - Fresh installs start in **SINK** mode (`Always Searchable: OFF`); upgrades keep existing configuration.
 2. **WebUI** (if supported): module → **WebUI**.
-   - Displays **Current Mode**, **Sink Helper**, and **Connected Devices** (friendly device names & MACs for connected phone or multiple headphones), plus an alert banner if the helper/overlay needs attention.
-   - Controls: **Switch to Source** *(blue)* / **Switch to Sink** *(yellow)*, **Always Searchable**, **Concurrent (Exp)**, **Restart Bluetooth**, **Refresh Status**, and **Diagnostics** (saves a shareable `.txt` log to `/storage/emulated/0/Download/`).
+   - Displays **Current Mode**, **Helper Guard**, **Connected Devices** (friendly device names & MACs for connected source or outputs), an alert banner if the helper/overlay needs attention, and an **Activity Log** checklist + startup/runtime logs.
+   - Controls: **Switch to Source** *(blue)* / **Switch to Sink** *(green)*, **Always Searchable**, **Concurrent (Exp)** *(yellow)*, **Restart Bluetooth**, **Refresh Status**, and **Diagnostics** (saves a shareable `.txt` log to `/storage/emulated/0/Download/`).
    - *If your manager's WebUI exec isn't supported, use the Action button or commands below.*
 3. **Action button:** Toggles Source ↔ Sink (or exits Concurrent back to previous mode).
 4. **Commands (root fallback):**
@@ -52,7 +52,7 @@ You are choosing to flash root-level code from the internet onto your device.
 sh ./build.sh
 ```
 
-Outputs `A2DP-Sink-RedmiPad-yunluo-HyperOS2-v1.1.0.zip`.
+Outputs `A2DP-Sink-RedmiPad-yunluo-HyperOS2-v1.1.1.zip`.
 
 ## No sound / troubleshooting
 

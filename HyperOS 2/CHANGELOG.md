@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.1.1
+- **WebUI colors & card copy:** Unified mode colors (**Blue** = `SOURCE`, **Green** = `SINK`, **Yellow** = `CONCURRENT`), highlighted **`Always Searchable: ON`** in translucent red, and refined **`Helper Guard`** / **`Current Mode`** wording for all Bluetooth source and output devices.
+- **Refined `Activity Log`:** Displays a clean per-feature checklist (`Current Mode`, `Always Searchable`, `Helper Guard`, `Audio Focus Overlay`, `A2DP Profiles`, `AVRCP Volume Sync`, `Connected Devices`) followed directly by live **`Startup & Runtime Logs`** for the active mode session.
+- **Deduplicated status & full Diagnostics capture:** Removed duplicate `sink active peer:` / repeated `Active Device =` lines from `status`, extended boot helper PID confirmation wait to 3s, and expanded **`Diagnostics`** to dump full trimmed module/helper logs, Bluetooth profile/bonded state, audio focus routing, and cross-process logcat cleanly to `/storage/emulated/0/Download/`.
+
 ## v1.1.0
 - **Guard daemon, single-source lock & mode isolation:** Added the `A2dpHelperMain` guard daemon enforcing **1 active Source device (phone)** at a time in `SINK` and `CONCURRENT` modes (automatically unlocking paired phones when disconnected), strict `SOURCE`/`SINK`/`CONCURRENT` profile isolation (while allowing **multiple headphones**), stale audio focus reset, and Binder recovery.
 - **Chimes, Always Searchable & defaults:** Fresh installs default to `SINK` mode with `Always Searchable: OFF`; **Always Searchable** (`searchable` / `autopair`) and connect/disconnect chimes now work in both `SINK` and `CONCURRENT` modes.

@@ -27,9 +27,9 @@ You are choosing to run root-level code and native Bluetooth stack patches on yo
 
 ## Install & control
 
-1. Download `A2DP-Sink-RedmiPad-yunluo-HyperOS4-v2.1.0.zip` from [**Releases**](https://github.com/ayankarmakar913/a2dp-sink-yunluo/releases/latest), flash in **KernelSU / SukiSU / Magisk / APatch**, and **reboot**.
+1. Download `A2DP-Sink-RedmiPad-yunluo-HyperOS4-v2.1.1.zip` from [**Releases**](https://github.com/ayankarmakar913/a2dp-sink-yunluo/releases/latest), flash in **KernelSU / SukiSU / Magisk / APatch**, and **reboot**.
    - Fresh installs start in **SINK** mode with **Always Searchable: OFF** (upgrades keep existing config).
-2. **WebUI** (module → **WebUI**): shows **Current Mode**, **Sink Helper**, **Connected Devices** (friendly names + MACs for a connected phone or multiple connected headphones), and an automatic health alert banner if any guard/overlay/patch needs attention, with **Switch to Source/Sink**, **Always Searchable**, **Concurrent (Exp)**, **Restart Bluetooth**, **Refresh Status**, and **Diagnostics** (saves a full `.txt` log to `/storage/emulated/0/Download/`).
+2. **WebUI** (module → **WebUI**): shows **Current Mode**, **Helper Guard**, **Connected Devices** (friendly names + MACs for connected source or outputs), an automatic health alert banner if needed, and an **Activity Log** checklist + startup/runtime logs, with **Switch to Source** *(blue)* / **Switch to Sink** *(green)*, **Always Searchable**, **Concurrent (Exp)** *(yellow)*, **Restart Bluetooth**, **Refresh Status**, and **Diagnostics** (saves a full `.txt` log to `/storage/emulated/0/Download/`).
 3. **Action button:** Toggles Source ↔ Sink (or exits Concurrent back to previous mode).
 4. **Commands (root CLI):**
    ```sh
@@ -49,7 +49,7 @@ You are choosing to run root-level code and native Bluetooth stack patches on yo
 sh ./build.sh
 ```
 
-Outputs `A2DP-Sink-RedmiPad-yunluo-HyperOS4-v2.1.0.zip`.
+Outputs `A2DP-Sink-RedmiPad-yunluo-HyperOS4-v2.1.1.zip`.
 
 ## No sound / troubleshooting
 
