@@ -28,6 +28,10 @@ HELPER_PID=/data/local/tmp/a2dp_sink_yunluo.helper.pid
 HELPER_CONNECTED_FILE=/data/local/tmp/a2dp_sink_yunluo.connected
 PATCHED_JNI=/data/adb/a2dp_sink_libbluetooth_jni.so
 PATCHED_META=/data/adb/a2dp_sink_libbluetooth_jni.meta
+PATCHED_SRC_JNI=/data/adb/a2dp_source_libbluetooth_jni.so
+PATCHED_SRC_META=/data/adb/a2dp_source_libbluetooth_jni.meta
+# Keep experimental tablet Source Opus code in place but disabled until higher-bitrate encoder support is added.
+ENABLE_SOURCE_OPUS=0
 BT_JNI=/apex/com.android.bt/lib64/libbluetooth_jni.so
 OVERLAY_PKG=com.android.shell:A2dpSinkFocus
 OVERLAY_TARGET=com.android.bluetooth
@@ -77,6 +81,10 @@ set_prop() {
     "$_rp" "$1" "$2" 2>/dev/null || true
 }
 
+delete_prop() {
+    "$_rp" --delete "$1" 2>/dev/null || true
+}
+
 # --- Audio focus RRO overlay ---
 
 overlay_list() {
@@ -119,10 +127,19 @@ disable_audio_focus_overlay() {
     _run_and_log "$ANDROID_CMD" overlay disable --user 0 "$OVERLAY_PKG" || true
 }
 
-# --- Native bta_av_ssm.cc codec_config==null patch for HyperOS 4 / MTK A2DP Sink ---
+# --- Native libbluetooth_jni.so patches for HyperOS 4 / MTK A2DP Sink & Source Opus ---
+
+_target_patched_jni() {
+    case "${1:-$(current_mode)}" in
+        source) [ "${ENABLE_SOURCE_OPUS:-0}" = "1" ] && echo "$PATCHED_SRC_JNI" || echo "$PATCHED_JNI" ;;
+        *) echo "$PATCHED_JNI" ;;
+    esac
+}
 
 _ns_has_patched_mount() {
-    awk -v tgt="$BT_JNI" '$5 == tgt && $4 ~ /a2dp_sink_libbluetooth_jni\.so$/ {ok=1} END{exit !ok}' "/proc/$1/mountinfo" 2>/dev/null
+    _tp=$(_target_patched_jni "${2:-}")
+    _tb=${_tp##*/}
+    awk -v tgt="$BT_JNI" -v base="$_tb" '$5 == tgt && $4 ~ ("/" base "$") {ok=1} END{exit !ok}' "/proc/$1/mountinfo" 2>/dev/null
 }
 
 _ns_has_any_jni_mount() {
@@ -133,11 +150,19 @@ find_stock_bt_jni() {
     for _p in /apex/com.android.bt@*/lib64/libbluetooth_jni.so; do
         [ -f "$_p" ] && { echo "$_p"; return 0; }
     done
-    [ -f "$BT_JNI" ] && ! _ns_has_patched_mount self && { echo "$BT_JNI"; return 0; }
+    [ -f "$BT_JNI" ] && ! _ns_has_any_jni_mount self && { echo "$BT_JNI"; return 0; }
     return 1
 }
 
 _native_needs_patch() {
+    _nm=${1:-$(current_mode)}
+    if [ "$_nm" = "source" ]; then
+        [ "${ENABLE_SOURCE_OPUS:-0}" = "1" ] || return 1
+        [ -f "$PATCHED_SRC_JNI" ] && return 0
+        _stk=$(find_stock_bt_jni) || return 1
+        _find_source_opus_patch "$_stk" >/dev/null 2>&1
+        return $?
+    fi
     [ -f "$PATCHED_JNI" ] && return 0
     _stk=$(find_stock_bt_jni) || return 1
     grep -qFa "return as codec_config is null" "$_stk" 2>/dev/null
@@ -437,21 +462,99 @@ _apply_sink_active_kempty_patch() {
     return 0
 }
 
+_find_source_opus_patch() {
+    # Locate the Opus offload/board check (`bl ...` right after `cmp w22, #6`) in yunluo libbluetooth_jni.so.
+    # Prints "<poff_dec> <orig_le_hex>"
+    _stk=$1
+    _pat_opus=$(printf '\x2a\x1d\x40\xb9\x5f\x01\x16\x6b')
+    _o_hits=""
+    _o_cnt=0
+    for _hit in $(grep -boFa "$_pat_opus" "$_stk" 2>/dev/null | cut -d: -f1); do
+        _pre=$(dd if="$_stk" bs=1 skip=$((_hit + 52)) count=8 status=none | xxd -p -c 16)
+        case "$_pre" in
+            df1a007161??0054) ;;
+            *) continue ;;
+        esac
+        _poff=$((_hit + 60))
+        _bl=$(dd if="$_stk" bs=1 skip="$_poff" count=4 status=none | xxd -p -c 8)
+        case "$_bl" in
+            ??????94|??????95|??????96|??????97) ;;
+            *) continue ;;
+        esac
+        _post=$(dd if="$_stk" bs=1 skip=$((_hit + 64)) count=8 status=none | xxd -p -c 16)
+        [ "$_post" = "e85340b90800080a" ] || continue
+        _o_hits="$_poff $_bl"
+        _o_cnt=$((_o_cnt + 1))
+    done
+    [ "$_o_cnt" -eq 1 ] && { echo "$_o_hits"; return 0; }
+    log "WARNING: source_opus signature count=$_o_cnt (expected 1)"
+    return 1
+}
+
+_apply_source_opus_patch() {
+    _stk=$1
+    _tmp=$2
+    _oinfo=$(_find_source_opus_patch "$_stk") || return 1
+    set -- $_oinfo
+    _patch_u32_at "$_tmp" "$1" "$2" "20008052" "source_opus"
+}
+
 prepare_patched_bt_jni() {
+    _pmode=${1:-$(current_mode)}
     _stk=$(find_stock_bt_jni) || { log "ERROR: stock libbluetooth_jni.so not found"; return 1; }
+    _orig_sha=$(sha256sum "$_stk" 2>/dev/null | awk '{print $1}')
+    [ -n "$_orig_sha" ] || return 1
+
+    if [ "$_pmode" = "source" ]; then
+        [ "${ENABLE_SOURCE_OPUS:-0}" = "1" ] || return 2
+        if [ -f "$PATCHED_SRC_JNI" ] && [ -f "$PATCHED_SRC_META" ]; then
+            _s_ver=""; _s_orig=""; _s_patch=""
+            . "$PATCHED_SRC_META" 2>/dev/null || true
+            if [ "$_s_ver" = "1" ] && [ "$_s_orig" = "$_orig_sha" ] && [ -n "$_s_patch" ]; then
+                _cur_sha=$(sha256sum "$PATCHED_SRC_JNI" 2>/dev/null | awk '{print $1}')
+                if [ "$_cur_sha" = "$_s_patch" ]; then
+                    chown 0:0 "$PATCHED_SRC_JNI" 2>/dev/null || true
+                    chmod 0644 "$PATCHED_SRC_JNI" 2>/dev/null || true
+                    [ -x /system/bin/chcon ] && /system/bin/chcon u:object_r:system_lib_file:s0 "$PATCHED_SRC_JNI" 2>/dev/null || true
+                    return 0
+                fi
+            fi
+        fi
+
+        _oinfo=$(_find_source_opus_patch "$_stk") || return 2
+        set -- $_oinfo
+        _tmp="${PATCHED_SRC_JNI}.tmp"
+        rm -f "$_tmp" 2>/dev/null || true
+        cp -f "$_stk" "$_tmp" || { rm -f "$_tmp"; return 1; }
+        if ! _patch_u32_at "$_tmp" "$1" "$2" "20008052" "source_opus"; then
+            rm -f "$_tmp"
+            return 1
+        fi
+        chown 0:0 "$_tmp" 2>/dev/null || true
+        chmod 0644 "$_tmp" 2>/dev/null || true
+        [ -x /system/bin/chcon ] && /system/bin/chcon u:object_r:system_lib_file:s0 "$_tmp" 2>/dev/null || true
+        mv -f "$_tmp" "$PATCHED_SRC_JNI" || { rm -f "$_tmp"; return 1; }
+        [ -x /system/bin/chcon ] && /system/bin/chcon u:object_r:system_lib_file:s0 "$PATCHED_SRC_JNI" 2>/dev/null || true
+        _patch_sha=$(sha256sum "$PATCHED_SRC_JNI" 2>/dev/null | awk '{print $1}')
+        printf '_s_ver=1\n_s_orig=%s\n_s_patch=%s\n_s_off=%s\n_s_orig4=%s\n' "$_orig_sha" "$_patch_sha" "$1" "$2" > "$PATCHED_SRC_META"
+        log "Prepared source-opus libbluetooth_jni.so s1 (opus_off=$1 orig=$2)"
+        return 0
+    fi
+
     if ! grep -qFa "return as codec_config is null" "$_stk" 2>/dev/null; then
         return 2
     fi
 
-    _orig_sha=$(sha256sum "$_stk" 2>/dev/null | awk '{print $1}')
-    [ -n "$_orig_sha" ] || return 1
+    _want_opus=0
+    [ "${ENABLE_SOURCE_OPUS:-0}" = "1" ] && _want_opus=1
 
     if [ -f "$PATCHED_JNI" ] && [ -f "$PATCHED_META" ]; then
         _m_ver=""
         _m_orig=""
         _m_patch=""
+        _m_opus=""
         . "$PATCHED_META" 2>/dev/null || true
-        if [ "$_m_ver" = "4" ] && [ "$_m_orig" = "$_orig_sha" ] && [ -n "$_m_patch" ]; then
+        if [ "$_m_ver" = "5" ] && [ "$_m_orig" = "$_orig_sha" ] && [ -n "$_m_patch" ] && [ "${_m_opus:-0}" = "$_want_opus" ]; then
             _cur_sha=$(sha256sum "$PATCHED_JNI" 2>/dev/null | awk '{print $1}')
             if [ "$_cur_sha" = "$_m_patch" ]; then
                 chown 0:0 "$PATCHED_JNI" 2>/dev/null || true
@@ -489,6 +592,10 @@ prepare_patched_bt_jni() {
     if _apply_sink_active_kempty_patch "$_stk" "$_tmp"; then
         _kempty_ok=1
     fi
+    _opus_ok=0
+    if [ "$_want_opus" = "1" ] && _apply_source_opus_patch "$_stk" "$_tmp"; then
+        _opus_ok=1
+    fi
 
     chown 0:0 "$_tmp" 2>/dev/null || true
     chmod 0644 "$_tmp" 2>/dev/null || true
@@ -497,20 +604,22 @@ prepare_patched_bt_jni() {
     [ -x /system/bin/chcon ] && /system/bin/chcon u:object_r:system_lib_file:s0 "$PATCHED_JNI" 2>/dev/null || true
 
     _patch_sha=$(sha256sum "$PATCHED_JNI" 2>/dev/null | awk '{print $1}')
-    printf '_m_ver=4\n_m_orig=%s\n_m_patch=%s\n_m_avrcp=%s\n_m_vol=%s\n_m_kempty=%s\n' "$_orig_sha" "$_patch_sha" "$_avrcp_n" "$_vol_n" "$_kempty_ok" > "$PATCHED_META"
-    log "Prepared patched libbluetooth_jni.so v4 (codec_off=$_c_off orig=$_c_exp new=$_c_new avrcp=$_avrcp_n/4 vol=$_vol_n/2 kempty=$_kempty_ok/1)"
+    printf '_m_ver=5\n_m_orig=%s\n_m_patch=%s\n_m_avrcp=%s\n_m_vol=%s\n_m_kempty=%s\n_m_opus=%s\n' "$_orig_sha" "$_patch_sha" "$_avrcp_n" "$_vol_n" "$_kempty_ok" "$_opus_ok" > "$PATCHED_META"
+    log "Prepared patched libbluetooth_jni.so v5 (codec_off=$_c_off orig=$_c_exp new=$_c_new avrcp=$_avrcp_n/4 vol=$_vol_n/2 kempty=$_kempty_ok/1 opus=$_opus_ok/1)"
     return 0
 }
 
 _mount_in_ns() {
     _ns_pid=$1
+    _tjni=$2
+    _mmode=$3
     [ -d "/proc/$_ns_pid" ] || return 0
-    _ns_has_patched_mount "$_ns_pid" && return 0
+    _ns_has_patched_mount "$_ns_pid" "$_mmode" && return 0
     command -v nsenter >/dev/null 2>&1 || return 1
     if _ns_has_any_jni_mount "$_ns_pid"; then
         _run_and_log nsenter -t "$_ns_pid" -m -- umount -l "$BT_JNI" || true
     fi
-    _run_and_log nsenter -t "$_ns_pid" -m -- mount -o bind "$PATCHED_JNI" "$BT_JNI"
+    _run_and_log nsenter -t "$_ns_pid" -m -- mount -o bind "$_tjni" "$BT_JNI"
 }
 
 _umount_in_ns() {
@@ -523,20 +632,29 @@ _umount_in_ns() {
 }
 
 ensure_native_bt_patch() {
+    _emode=${1:-$(current_mode)}
+    if [ "$_emode" = "source" ] && [ "${ENABLE_SOURCE_OPUS:-0}" != "1" ]; then
+        umount_native_bt_patch || true
+        return 0
+    fi
     [ -f "$BT_JNI" ] || return 1
-    prepare_patched_bt_jni
+    prepare_patched_bt_jni "$_emode"
     _rc=$?
     [ "$_rc" -eq 2 ] && return 0
     [ "$_rc" -eq 0 ] || return 1
+    _tjni=$(_target_patched_jni "$_emode")
 
     if command -v nsenter >/dev/null 2>&1; then
-        _mount_in_ns 1 || return 1
+        _mount_in_ns 1 "$_tjni" "$_emode" || return 1
         for _zp in $(pidof zygote64 zygote 2>/dev/null); do
-            _mount_in_ns "$_zp" || return 1
+            _mount_in_ns "$_zp" "$_tjni" "$_emode" || return 1
         done
     fi
-    if ! _ns_has_patched_mount self; then
-        mount -o bind "$PATCHED_JNI" "$BT_JNI" >/dev/null 2>&1 || true
+    if ! _ns_has_patched_mount self "$_emode"; then
+        if _ns_has_any_jni_mount self; then
+            umount "$BT_JNI" >/dev/null 2>&1 || umount -l "$BT_JNI" >/dev/null 2>&1 || true
+        fi
+        mount -o bind "$_tjni" "$BT_JNI" >/dev/null 2>&1 || true
     fi
     return 0
 }
@@ -552,16 +670,48 @@ umount_native_bt_patch() {
 }
 
 bt_uses_patched_jni() {
-    _native_needs_patch || return 0
-    [ -f "$PATCHED_JNI" ] || return 1
+    _bmode=${1:-$(current_mode)}
+    _native_needs_patch "$_bmode" || return 0
+    _tjni=$(_target_patched_jni "$_bmode")
+    [ -f "$_tjni" ] || return 1
     _btpid=$(pidof com.android.bluetooth 2>/dev/null | awk '{print $1}')
     [ -n "$_btpid" ] || return 1
-    _pi=$(stat -c '%i' "$PATCHED_JNI" 2>/dev/null)
+    _pi=$(stat -c '%i' "$_tjni" 2>/dev/null)
     [ -n "$_pi" ] || return 1
     awk -v ino="$_pi" -v tgt="$BT_JNI" '$5 == ino && $6 == tgt {ok=1} END{exit !ok}' "/proc/$_btpid/maps" 2>/dev/null
 }
 
 # --- Role properties & BT service control ---
+
+_apply_opus_props() {
+    if [ "${ENABLE_SOURCE_OPUS:-0}" = "1" ]; then
+        set_prop persist.bluetooth.opus.enabled true
+        set_prop bluetooth.a2dp.source.aac_priority.config 1201
+        if [ "${1:-}" = "concurrent" ]; then
+            set_prop persist.bluetooth.disable.mihc true
+        else
+            set_prop persist.bluetooth.disable.mihc false
+        fi
+        return 0
+    fi
+
+    # Enable A2DP Sink Opus decoding in SINK/CONCURRENT modes while keeping Source Opus disabled cleanly.
+    delete_prop bluetooth.a2dp.source.aac_priority.config
+    case "${1:-}" in
+        source)
+            set_prop persist.bluetooth.opus.enabled false
+            set_prop persist.bluetooth.disable.mihc false
+            ;;
+        concurrent)
+            set_prop persist.bluetooth.opus.enabled true
+            set_prop persist.bluetooth.disable.mihc true
+            ;;
+        *)
+            set_prop persist.bluetooth.opus.enabled true
+            set_prop persist.bluetooth.disable.mihc false
+            ;;
+    esac
+}
 
 _apply_avrcp() {
     # Set BOTH runtime and persist AVRCP properties explicitly per role:
@@ -581,6 +731,7 @@ set_sink_props() {
     set_prop persist.bluetooth.a2dp.source.enabled false
     set_prop persist.bluetooth.a2dp.sink.enabled true
     _apply_avrcp false true
+    _apply_opus_props sink
     [ "${1:-}" = "no_overlay" ] || ensure_audio_focus_overlay || true
     log "mode=sink src=$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled) sink=$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled) avrcpc=$($ANDROID_GETPROP bluetooth.profile.avrcp.controller.enabled) avrcpt=$($ANDROID_GETPROP bluetooth.profile.avrcp.target.enabled)"
     [ "$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled)" = "true" ] && [ "$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled)" = "false" ]
@@ -593,6 +744,7 @@ set_source_props() {
     set_prop persist.bluetooth.a2dp.source.enabled true
     set_prop persist.bluetooth.a2dp.sink.enabled false
     _apply_avrcp true false
+    _apply_opus_props source
     [ "${1:-}" = "no_overlay" ] || disable_audio_focus_overlay || true
     log "mode=source src=$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled) sink=$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled) avrcpc=$($ANDROID_GETPROP bluetooth.profile.avrcp.controller.enabled) avrcpt=$($ANDROID_GETPROP bluetooth.profile.avrcp.target.enabled)"
     [ "$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled)" = "true" ] && [ "$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled)" = "false" ]
@@ -605,6 +757,7 @@ set_concurrent_props() {
     set_prop persist.bluetooth.a2dp.source.enabled true
     set_prop persist.bluetooth.a2dp.sink.enabled true
     _apply_avrcp false true
+    _apply_opus_props concurrent
     [ "${1:-}" = "no_overlay" ] || ensure_audio_focus_overlay || true
     log "mode=concurrent src=$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled) sink=$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled) avrcpc=$($ANDROID_GETPROP bluetooth.profile.avrcp.controller.enabled)"
     [ "$($ANDROID_GETPROP bluetooth.profile.a2dp.sink.enabled)" = "true" ] && [ "$($ANDROID_GETPROP bluetooth.profile.a2dp.source.enabled)" = "true" ]
@@ -952,11 +1105,7 @@ restart_bluetooth() {
         force_stop_bluetooth || true
         sleep 1
 
-        if [ "$_mode" = "source" ]; then
-            umount_native_bt_patch || true
-        else
-            ensure_native_bt_patch || true
-        fi
+        ensure_native_bt_patch "$_mode" || true
 
         _apply_mode_props "$_mode" >/dev/null 2>&1 || true
         bt_service_cmd enable || true
@@ -996,11 +1145,7 @@ restart_bluetooth() {
     sleep 4
     force_stop_bluetooth || true
     sleep 2
-    if [ "$_mode" = "source" ]; then
-        umount_native_bt_patch || true
-    else
-        ensure_native_bt_patch || true
-    fi
+    ensure_native_bt_patch "$_mode" || true
     _apply_mode_props "$_mode" >/dev/null 2>&1 || true
     bt_service_cmd enable || true
 
@@ -1113,10 +1258,10 @@ show_status() {
     echo "avrcp tgt / ctrl:          $($ANDROID_GETPROP bluetooth.profile.avrcp.target.enabled) / $($ANDROID_GETPROP bluetooth.profile.avrcp.controller.enabled)"
     echo "audio focus overlay:       $(overlay_lookup)"
 
-    if _native_needs_patch; then
-        if bt_uses_patched_jni; then
+    if _native_needs_patch "$_mode"; then
+        if bt_uses_patched_jni "$_mode"; then
             _np="active"
-        elif _ns_has_patched_mount 1; then
+        elif _ns_has_patched_mount 1 "$_mode"; then
             _np="mounted (BT restart needed)"
         else
             _np="inactive"
@@ -1132,9 +1277,61 @@ show_status() {
     fi
 
     _timeout_run 5 "$ANDROID_DUMPSYS" bluetooth_manager 2>/dev/null | awk -v ext_conn="$_conn" '
+        function flush_scb(   c) {
+            if (scb_in_use == "true" && scb_peer != "") {
+                c = (scb_conf != "" && scb_conf != "None" && scb_conf != "Invalid" && scb_conf != "null") ? scb_conf : scb_sep
+                if (c != "" && c != "None" && c != "Invalid" && c != "null") {
+                    scb_codec[scb_peer] = c
+                }
+            }
+            scb_sep = ""; scb_conf = ""; scb_peer = ""; scb_in_use = ""
+        }
         /A2DP Sink State/ { sec = "sink" }
         /A2DP Source State/ { sec = "src" }
-        /^Profile: / { sec = "" }
+        /^Profile: / { sec = ""; sm_tail = ""; sm_conn = 0 }
+        /A2dpStateMachine for / {
+            sm_tail = ""; sm_conn = 0
+            if (match($0, /([0-9A-Fa-f]{2}|[Xx]{2}):([0-9A-Fa-f]{2}|[Xx]{2}):([0-9A-Fa-f]{2}|[Xx]{2}):([0-9A-Fa-f]{2}|[Xx]{2}):[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}/)) {
+                sm_tail = tolower(substr($0, RSTART + RLENGTH - 5, 5))
+            }
+        }
+        sm_tail != "" && /mConnectionState:/ {
+            sm_conn = ($0 ~ /CONNECTED/ && $0 !~ /DISCONNECTED/) ? 1 : 0
+        }
+        sm_tail != "" && sm_conn && /mCodecConfig:/ {
+            if (match($0, /codecName:[^,}]+/)) {
+                cname = substr($0, RSTART + 10, RLENGTH - 10)
+                if (cname != "" && cname != "null" && cname != "None" && cname != "Invalid") {
+                    if (cname == "LHDC" && match($0, /mCodecType:[0-9]+/)) {
+                        ct = substr($0, RSTART + 11, RLENGTH - 11) + 0
+                        if (ct == 19) cname = "LHDCv5"
+                        else if (ct == 18) cname = "LHDCv3"
+                        else if (ct == 17) cname = "LHDCv2"
+                    }
+                    src_codec[sm_tail] = cname
+                }
+            }
+        }
+        /^AVDTP Stack State:/ { flush_scb(); in_avdtp = 1; in_scb = 0; next }
+        in_avdtp && (/^Socket Events:/ || /^[A-Z]/) { flush_scb(); in_avdtp = 0; in_scb = 0 }
+        in_avdtp && /^[[:space:]]*Stream control block:/ { flush_scb(); in_scb = 1; next }
+        in_avdtp && in_scb && /^[[:space:]]*$/ { flush_scb(); in_scb = 0; next }
+        in_avdtp && in_scb && /^[[:space:]]*SEP codec:/ {
+            line = $0; sub(/^[[:space:]]*SEP codec:[[:space:]]*/, "", line); gsub(/[[:space:]]+$/, "", line)
+            scb_sep = line
+        }
+        in_avdtp && in_scb && /^[[:space:]]*Configured codec:/ {
+            line = $0; sub(/^[[:space:]]*Configured codec:[[:space:]]*/, "", line); gsub(/[[:space:]]+$/, "", line)
+            scb_conf = line
+        }
+        in_avdtp && in_scb && /^[[:space:]]*Channel control block peer:/ {
+            if (match($0, /[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}[[:space:]]*$/)) {
+                scb_peer = tolower(substr($0, RSTART, 5))
+            }
+        }
+        in_avdtp && in_scb && /^[[:space:]]*In use:/ {
+            if ($0 ~ /true/) scb_in_use = "true"
+        }
         !ext_conn && (sec == "sink" || sec == "src") && /Active peer:/ {
             v = $3
             if (v != "" && v != "null" && v != "00:00:00:00:00:00" && !seen[v]++) {
@@ -1147,7 +1344,25 @@ show_status() {
             if (!line_seen[norm]++ && n < 14) lines[++n] = $0
         }
         END {
+            flush_scb()
             c = ext_conn ? ext_conn : (peers ? peers : "none")
+            if (c != "none") {
+                m = split(c, devs, /,[[:space:]]*/)
+                out_c = ""
+                for (i = 1; i <= m; i++) {
+                    d = devs[i]
+                    gsub(/^[[:space:]]+|[[:space:]]+$/, "", d)
+                    if (d == "") continue
+                    t = ""
+                    if (match(d, /([0-9A-Fa-f]{2}|[Xx]{2}):([0-9A-Fa-f]{2}|[Xx]{2}):([0-9A-Fa-f]{2}|[Xx]{2}):([0-9A-Fa-f]{2}|[Xx]{2}):[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}/)) {
+                        t = tolower(substr(d, RSTART + RLENGTH - 5, 5))
+                    }
+                    codec = (t != "" && scb_codec[t] != "") ? scb_codec[t] : ((t != "" && src_codec[t] != "") ? src_codec[t] : "")
+                    if (codec != "") d = d " [" codec "]"
+                    out_c = (out_c ? out_c ", " : "") d
+                }
+                if (out_c != "") c = out_c
+            }
             print "connected devices:         " c
             print ""
             for (i = 1; i <= n; i++) print lines[i]

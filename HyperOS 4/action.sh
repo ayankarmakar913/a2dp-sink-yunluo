@@ -45,7 +45,7 @@ _capture_diag() {
         echo
         echo "=== Overlay & Properties ==="
         overlay_list 2>&1 || true
-        /system/bin/getprop | grep -iE 'bluetooth\.profile\.|persist\.bluetooth\.|bluetooth\.device\.|log\.tag\.(A2dp|Avrcp|Headset)' | sort
+        /system/bin/getprop | grep -iE 'bluetooth\.(profile|a2dp)\.|persist\.bluetooth\.|bluetooth\.device\.|log\.tag\.(A2dp|Avrcp|Headset)' | sort
         echo
         echo "=== Guard Locks & Connected Cache ==="
         echo "-- guard_locks --"
@@ -54,8 +54,9 @@ _capture_diag() {
         cat "$HELPER_CONNECTED_FILE" 2>/dev/null || echo "(none)"
         echo
         echo "=== Native Patch Cache & Mounts ==="
-        ls -la "$PATCHED_JNI" "$PATCHED_META" 2>&1 || true
+        ls -la "$PATCHED_JNI" "$PATCHED_META" "$PATCHED_SRC_JNI" "$PATCHED_SRC_META" 2>&1 || true
         cat "$PATCHED_META" 2>/dev/null || true
+        [ -f "$PATCHED_SRC_META" ] && cat "$PATCHED_SRC_META" 2>/dev/null || true
         grep -n "libbluetooth_jni" /proc/1/mountinfo 2>/dev/null || echo "pid1: unmounted"
         for _zp in $(pidof zygote64 zygote 2>/dev/null); do
             echo "zygote($_zp):"

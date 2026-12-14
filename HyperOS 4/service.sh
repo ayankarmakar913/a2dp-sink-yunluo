@@ -26,16 +26,14 @@ chmod 0755 /data/adb/a2dp-sink-yunluo 2>/dev/null || true
 
 _mode=$(current_mode)
 
-# Apply native patch + bind-mount ASAP as soon as apexd exposes /apex/com.android.bt.
-if [ "$_mode" = "sink" ] || [ "$_mode" = "concurrent" ]; then
-    _i=0
-    while [ "$_i" -lt 20 ]; do
-        [ -f "$BT_JNI" ] && break
-        sleep 1
-        _i=$((_i + 1))
-    done
-    ensure_native_bt_patch || log "WARNING: initial ensure_native_bt_patch failed"
-fi
+# Apply mode-appropriate native patch + bind-mount ASAP as soon as apexd exposes /apex/com.android.bt.
+_i=0
+while [ "$_i" -lt 20 ]; do
+    [ -f "$BT_JNI" ] && break
+    sleep 1
+    _i=$((_i + 1))
+done
+ensure_native_bt_patch "$_mode" || log "WARNING: initial ensure_native_bt_patch failed"
 
 # Wait for Android boot_completed (up to 60s) so system_server services are ready.
 _i=0
@@ -59,23 +57,23 @@ case "$_mode" in
     *) set_sink_props ;;
 esac
 
-if [ "$_mode" = "sink" ] || [ "$_mode" = "concurrent" ]; then
-    ensure_native_bt_patch || true
+ensure_native_bt_patch "$_mode" || true
 
+if [ "$_mode" = "sink" ] || [ "$_mode" = "concurrent" ]; then
     _r=0
     while [ "$_r" -lt 3 ]; do
         ensure_audio_focus_overlay && break
         sleep 2
         _r=$((_r + 1))
     done
+fi
 
-    # Allow BluetoothAdapter to finish SYSTEM_BOOT initialization, then verify mode + native patch.
-    sleep 3
-    if bt_state_is ON; then
-        if ! _states_ok "$_mode" || ! bt_uses_patched_jni; then
-            log "WARNING: BT boot state/patch mismatch for $_mode; restarting Bluetooth"
-            restart_bluetooth "$_mode" || true
-        fi
+# Allow BluetoothAdapter to finish SYSTEM_BOOT initialization, then verify mode + native patch.
+sleep 3
+if bt_state_is ON; then
+    if ! _states_ok "$_mode" || ! bt_uses_patched_jni "$_mode"; then
+        log "WARNING: BT boot state/patch mismatch for $_mode; restarting Bluetooth"
+        restart_bluetooth "$_mode" || true
     fi
 fi
 

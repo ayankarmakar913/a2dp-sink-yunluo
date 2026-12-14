@@ -1,5 +1,10 @@
 # Changelog (HyperOS 4 / Android 17)
 
+## v2.2.0
+- **Live `[Codec]` badge in WebUI & `status`:** Parses `AVDTP Stack State` (plus `A2dpStateMachine` fallback across Source, Sink, and Concurrent modes) in `show_status()` and renders the active negotiated codec pill (e.g. `[Opus]`, `[AAC]`, `[SBC]`, `[LDAC]`, `[LHDCv5]`, `[aptX]`) next to each connected device chip in the WebUI.
+- **Opus A2DP Sink decoding (`SINK` & `CONCURRENT` modes):** Enables `persist.bluetooth.opus.enabled=true` while in `SINK`/`CONCURRENT` modes so Opus-capable sources automatically negotiate Opus (falling back seamlessly to AAC/SBC for sources without Opus), sets `persist.bluetooth.disable.mihc=true` only in `CONCURRENT` mode so both Source and Sink Opus fit within `AVDT_NUM_SEPS=12`, and restores stock `persist.bluetooth.disable.mihc=false` and `persist.bluetooth.opus.enabled=false` in `SOURCE` mode.
+- **Preserved future Source Opus hook (`ENABLE_SOURCE_OPUS=0`):** Keeps the dynamic tablet-side Source Opus patch infrastructure (`_find_source_opus_patch`, `$PATCHED_SRC_JNI`) intact inside `common.sh` / `uninstall.sh` gated off by default (`ENABLE_SOURCE_OPUS=0`) so Bluetooth headphones keep stock high-bitrate LDAC/LHDC/aptX/AAC/SBC priority cleanly.
+
 ## v2.1.1
 - **WebUI colors & card copy:** Applied a consistent mode color scheme across pills, cards, and action buttons (**Blue** = `SOURCE`, **Green** = `SINK`, **Yellow** = `CONCURRENT`), highlighted **`Always Searchable: ON`** in translucent red, and simplified **`Helper Guard`** / **`Current Mode`** labels to neutral device terminology.
 - **Refined `Activity Log`:** Shows a concise per-component status checklist (`Current Mode`, `Always Searchable`, `Helper Guard`, `Audio Focus Overlay`, `Native Sink Patch`, `A2DP Profiles`, `AVRCP Volume Sync`, `Connected Devices`) followed cleanly by the latest **`Startup & Runtime Logs`** from mode activation through `guards active`.

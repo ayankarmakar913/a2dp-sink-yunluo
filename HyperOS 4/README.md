@@ -10,8 +10,8 @@ A Magisk / KernelSU / SukiSU / APatch module for **Redmi Pad (`yunluo`) on Hyper
 ## BEFORE YOU FLASH — READ THIS
 
 - **TARGETED FOR: Redmi Pad (`yunluo`, MTK) on HyperOS 4 (`OS4.0.0.x`, Android 17 / SDK 37).** Do **NOT** flash on other devices or incompatible Android/ROM versions unless you understand the risks.
-- **Tested on:** **Redmi Pad (`yunluo`)**, **`OS4.0.0.6.XAKCNXM`**, **Android 17 (SDK 37)**, MTK Bluetooth stack, rooted with **KernelSU `3.0.0`** / **SukiSU** (verified with OnePlus 9RT 5G & realme Buds T200x).
-- **How it works on HyperOS 4:** Switches AVRCP role per mode (`avrcp.controller` in SINK/CONCURRENT for Absolute Volume sync + metadata; `avrcp.target` in SOURCE), runs the `A2dpHelperMain` guard daemon (single-source lock, mode isolation, Always Searchable, connect/disconnect chimes), and automatically patches `/apex/com.android.bt/lib64/libbluetooth_jni.so` on-device into `/data/adb/a2dp_sink_libbluetooth_jni.so` (SHA-256 verified on APEX updates; bind-mounted across `init` + `zygote64`/`zygote` while SINK/CONCURRENT is active) for:
+- **Tested on:** **Redmi Pad (`yunluo`)**, **`OS4.0.0.6.XAKCNXM`**, **Android 17 (SDK 37)**, MTK Bluetooth stack, rooted with **KernelSU `3.0.0`** / **SukiSU** / **APatch** (verified with OnePlus 9RT 5G over Opus/AAC & realme Buds T200x).
+- **How it works on HyperOS 4:** Switches AVRCP role per mode (`avrcp.controller` in SINK/CONCURRENT for Absolute Volume sync + metadata; `avrcp.target` in SOURCE), enables **Opus A2DP Sink** (`persist.bluetooth.opus.enabled=true` in SINK/CONCURRENT, with `disable.mihc=true` only in CONCURRENT to respect the 12-SEP AVDTP cap; tablet-side Source Opus remains disabled via `ENABLE_SOURCE_OPUS=0` while preserving the code hook for future updates), runs the `A2dpHelperMain` guard daemon (single-source lock, mode isolation, Always Searchable, connect/disconnect chimes), and automatically patches `/apex/com.android.bt/lib64/libbluetooth_jni.so` on-device into `/data/adb/a2dp_sink_libbluetooth_jni.so` (SHA-256 verified on APEX updates; bind-mounted across `init` + `zygote64`/`zygote` while SINK/CONCURRENT is active) for:
   - `bta_av_ssm_execute()` (`codec_config == null` guard fix)
   - CONCURRENT AVRCP Cat-2/SDP/Absolute Volume patches (`avrcp_cat2`, `avrcp_sdp_keep`, `avrcp_s2..s6`)
   - `set_active_peer_int` `RawAddress::kEmpty` guard (prevents rejected headphones from muting an active source phone in CONCURRENT mode).
@@ -27,9 +27,9 @@ You are choosing to run root-level code and native Bluetooth stack patches on yo
 
 ## Install & control
 
-1. Download `A2DP-Sink-RedmiPad-yunluo-HyperOS4-v2.1.1.zip` from [**Releases**](https://github.com/ayankarmakar913/a2dp-sink-yunluo/releases/latest), flash in **KernelSU / SukiSU / Magisk / APatch**, and **reboot**.
+1. Download `A2DP-Sink-RedmiPad-yunluo-HyperOS4-v2.2.0.zip` from [**Releases**](https://github.com/ayankarmakar913/a2dp-sink-yunluo/releases/latest), flash in **KernelSU / SukiSU / Magisk / APatch**, and **reboot**.
    - Fresh installs start in **SINK** mode with **Always Searchable: OFF** (upgrades keep existing config).
-2. **WebUI** (module → **WebUI**): shows **Current Mode**, **Helper Guard**, **Connected Devices** (friendly names + MACs for connected source or outputs), an automatic health alert banner if needed, and an **Activity Log** checklist + startup/runtime logs, with **Switch to Source** *(blue)* / **Switch to Sink** *(green)*, **Always Searchable**, **Concurrent (Exp)** *(yellow)*, **Restart Bluetooth**, **Refresh Status**, and **Diagnostics** (saves a full `.txt` log to `/storage/emulated/0/Download/`).
+2. **WebUI** (module → **WebUI**): shows **Current Mode**, **Helper Guard**, **Connected Devices** (friendly names + MACs + live negotiated **`[Codec]` badge** for connected source or outputs), an automatic health alert banner if needed, and an **Activity Log** checklist + startup/runtime logs, with **Switch to Source** *(blue)* / **Switch to Sink** *(green)*, **Always Searchable**, **Concurrent (Exp)** *(yellow)*, **Restart Bluetooth**, **Refresh Status**, and **Diagnostics** (saves a full `.txt` log to `/storage/emulated/0/Download/`).
 3. **Action button:** Toggles Source ↔ Sink (or exits Concurrent back to previous mode).
 4. **Commands (root CLI):**
    ```sh
@@ -49,7 +49,7 @@ You are choosing to run root-level code and native Bluetooth stack patches on yo
 sh ./build.sh
 ```
 
-Outputs `A2DP-Sink-RedmiPad-yunluo-HyperOS4-v2.1.1.zip`.
+Outputs `A2DP-Sink-RedmiPad-yunluo-HyperOS4-v2.2.0.zip`.
 
 ## No sound / troubleshooting
 
